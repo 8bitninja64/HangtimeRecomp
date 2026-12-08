@@ -29,7 +29,7 @@ P = Path(__file__).resolve().parent
 sys.path.insert(0, str(P))
 import hangtime_paths, third_party
 ROOT = P.parent
-VER = '0.1.1'
+VER = '0.1.2'
 INTERNAL = False  # owner 2026-10-19: public pre-release, GPL-3.0-or-later (PUBLIC_RELEASE.md); a missing license text still makes a package INTERNAL
 LINUX = '--linux' in sys.argv
 PERSONAL = '--personal' in sys.argv
@@ -44,7 +44,8 @@ if LINUX:
     N64RECOMP_BIN = _env_or('N64RECOMP_BUILD', P / 'build/deps/n64recomp', Path.home() / 'build/n64recomp')
 else:
     BUILD = _env_or('BUILD_DIR', P / 'full_runtime/build/Release')
-    ZIG_DIR = _env_or('ZIG_DIR', ROOT / 'experiments/zig/win/zig-x86_64-windows-0.17.0')
+    ZIG_DIR = _env_or('ZIG_DIR', ROOT / 'experiments/zig/win/zig-x86_64-windows-0.17.0',
+                      ROOT.parent / '_Tools/zig-x86_64-windows-0.17.0')   # the shared tools folder beside the projects
     N64RECOMP_BIN = _env_or('N64RECOMP_BUILD', P / 'build/deps/n64recomp/Release', hangtime_paths.n64recomp_dir() / 'build/Release')
 RTV = P / 'vendor/N64ModernRuntime'
 # First-run module build kit (module_builder.hpp): what the generated code compiles against,
@@ -192,6 +193,9 @@ def main():
         (d / 'README.txt').write_text(README.format(ver=VER, status=status, requirements=requirements, product=export['PROJECT_NAME'],
                                                     slug=export['GITHUB_SLUG'], exe='./hangtime' if LINUX else 'hangtime.exe'), encoding='utf-8')
         shutil.copy2(P / 'public/LICENSE', d / 'LICENSE.txt')   # the project's license (GPL-3.0-or-later)
+    # RecompLauncher's manifest (recomplauncher.json, its SDK): at the top of every package, next to
+    # the program, so the launcher sets the game up from the player's ROM and shows its settings.
+    shutil.copy2(P / 'recomplauncher.json', d / 'recomplauncher.json')
     if (INTERNAL or missing) and not PERSONAL:
         (d / 'NOTICE.txt').write_text('INTERNAL BUILD - DO NOT DISTRIBUTE.\nMissing license texts: ' + (', '.join(missing) or 'none') + '\n', encoding='utf-8')
     scan(d)

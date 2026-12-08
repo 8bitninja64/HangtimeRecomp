@@ -40,6 +40,7 @@
 #include "update_check.hpp"
 #include "branding.hpp"
 #include "launcher_ui.hpp"
+#include "ingame_menu.hpp"
 #include "input_map.hpp"
 #include "cheats.hpp"
 #include "video_options.hpp"
@@ -59,6 +60,7 @@ HangtimeVideoOptions hangtime_video;
 void hangtime_ws_configure(double aspect);  // widescreen.cpp
 void hangtime_ws_set_enabled(bool on);
 std::atomic<bool> hangtime_ws_toggle_request{false};
+std::atomic<bool> hangtime_video_changed{false};
 static std::atomic<bool> quit_requested{false};
 
 // ---- pieces librecomp's recomp.cpp normally provides (same semantics, no mod system) ----
@@ -160,6 +162,13 @@ static void on_poll() {  // osContStartReadData: one game input frame
         if (mode >= 0 && mode < 64) ++mode_entries[mode];
         mode_entry_poll = poll; current_mode = mode;
     }
+    // In-game menu open: the game waits here, at its once-per-frame input poll, until it closes
+    // (the last frame stays on screen; the menu's settings are applied before it continues).
+    if (ingame_menu_pauses_game()) {
+        fprintf(stderr, "MENU game paused poll=%u\n", poll);
+        while (ingame_menu_pauses_game() && !quit_requested.load()) SDL_Delay(5);
+        fprintf(stderr, "MENU game continues poll=%u\n", poll);
+    }
 }
 static bool parse_time(const std::string& t, Clock fallback, double& at, Clock& clock, int& mode, int& entry) {
     if (t.empty()) return false;
@@ -239,6 +248,8 @@ static bool get_input(int controller, uint16_t* buttons, float* x, float* y) {
     input_poll(bindings, p, kb, buttons, x, y);
     const uint8_t* k = SDL_GetKeyboardState(nullptr);
     if (kb && k[SDL_SCANCODE_RETURN] && (k[SDL_SCANCODE_LALT] || k[SDL_SCANCODE_RALT])) *buttons &= ~N_START;  // Alt+Enter = fullscreen
+    // In-game menu open, or its keys/buttons still held after closing: the game sees no input.
+    if (ingame_menu_blocks_input()) { *buttons = 0; *x = *y = 0.0f; }
     if (controller != 0) return true;                                  // scripted presses and the trace are player 1's
     const uint32_t s = scripted_buttons();
     *buttons |= (uint16_t)s;
@@ -305,7 +316,8 @@ static void queue_samples(int16_t* samples, size_t count) {
     for (size_t i = 0; i + 1 < count; i += 2) { swapped[i] = samples[i + 1]; swapped[i + 1] = samples[i]; }
     wav_write(swapped.data(), count);
     if (!audio_device) return;
-    if (master_volume < 100) for (auto& v : swapped) v = (int16_t)(v * master_volume / 100);
+    if (ingame_menu_pauses_game()) std::fill(swapped.begin(), swapped.end(), (int16_t)0);   // menu open: silent
+    else if (master_volume < 100) for (auto& v : swapped) v = (int16_t)(v * master_volume / 100);
     SDL_QueueAudio(audio_device, swapped.data(), (uint32_t)(count * sizeof(int16_t)));
 }
 static size_t frames_remaining() { return audio_device ? SDL_GetQueuedAudioSize(audio_device) / (2 * sizeof(int16_t)) : 0; }
@@ -453,6 +465,59 @@ static void install_crash_handler() {
 }
 #endif
 
+// --prepare ROM: RecompLauncher's setup step (recomplauncher.json "prepare"), the first-run module
+// build without a window. Prints "progress <0..1> <step>" lines on stdout; a ROM that is not NBA
+// Hangtime (USA) is reported as "wrong-input game <why>" so the launcher asks for another copy; on
+// any other failure the reason is the last line. Exit 0: the game module is built (or already was:
+// the launcher runs this step again after every update, and a module the runtime accepts is kept,
+// the same rule as a normal start). Writes nothing outside the data folder (RECOMPLAUNCHER_DATA).
+static int prepare_game(const std::string& rom_arg) {
+    auto say = [](const std::string& line) { printf("%s\n", line.c_str()); fflush(stdout); };
+    auto flat = [](std::string t) { for (char& c : t) if (c == '\n' || c == '\r') c = ' '; return t; };
+    if (rom_arg.empty()) { say("wrong-input game No ROM was given. Choose your NBA Hangtime (USA) ROM (.z64, .n64 or .v64)."); return 2; }
+    const std::filesystem::path rom_path = std::filesystem::u8path(rom_arg);
+    say("progress 0.01 Checking your ROM");
+    {
+        std::vector<uint8_t> rom; std::string error;
+        if (!launcher_load_rom(rom_path, rom, error)) {
+            say("wrong-input game " + flat(error) + ". This needs NBA Hangtime for the N64, USA release (.z64, .n64 or .v64).");
+            return 2;
+        }
+    }
+    const ModuleBuildPaths paths = module_build_paths();
+    std::string error;
+    if (hangtime_game_load(error)) { module_mark_ready(paths); say("progress 1 Already built"); return 0; }
+    if (!module_build_available(paths)) {
+        say(flat(error));
+        say("The setup files (setup and tools folders) are missing beside the program. Reinstall the game.");
+        return 3;
+    }
+    ModuleBuildProgress progress;
+    std::thread worker([&] { module_build(paths, rom_path, progress); });
+    std::string last_step; int last_percent = -1;
+    for (bool finished = false; !finished;) {
+        finished = progress.done;
+        const std::string step = progress.get_step();
+        const float f = progress.fraction;
+        if (!step.empty() && (step != last_step || (int)(f * 100) != last_percent)) {   // empty: the build has not started
+            last_step = step; last_percent = (int)(f * 100);
+            printf("progress %.2f %s\n", f, step.c_str()); fflush(stdout);
+        }
+        if (!finished) std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    }
+    worker.join();
+    if (!progress.ok) {   // progress.error is "why" + "\n\nDetails: <build.log>": the log path first, the reason last
+        const std::string marker = "\n\nDetails: ";
+        const auto cut = progress.error.find(marker);
+        if (cut != std::string::npos) say("Details: " + progress.error.substr(cut + marker.size()));
+        say(flat(progress.error.substr(0, cut)) + " Press Set Up again; if it fails again, please report it with the details above.");
+        return 1;
+    }
+    if (!hangtime_game_load(error)) { say(flat(error)); return 4; }   // the same check Play makes
+    say("progress 1 Game files ready");
+    return 0;
+}
+
 // ROM: command line, else the last verified ROM (hangtime.ini), else a ROM beside the executable,
 // else the development checkout's ..\rom, else a file picker. Every candidate must be the exact
 // NBA Hangtime (USA) image (SHA-256); .v64/.n64 byte orders are converted in memory.
@@ -504,7 +569,7 @@ static bool parse_host_press(const std::string& spec, Clock clock, bool pad_cont
     if (!pad_control) {
 #ifdef _WIN32
         static const std::pair<const char*, int> keys[] = {{"RETURN",VK_RETURN},{"LEFT",VK_LEFT},{"RIGHT",VK_RIGHT},{"UP",VK_UP},{"DOWN",VK_DOWN},
-            {"LSHIFT",VK_LSHIFT},{"SPACE",VK_SPACE},{"F10",VK_F10},{"F11",VK_F11}};
+            {"LSHIFT",VK_LSHIFT},{"SPACE",VK_SPACE},{"F10",VK_F10},{"F11",VK_F11},{"F1",VK_F1},{"ESCAPE",VK_ESCAPE},{"PGUP",VK_PRIOR},{"PGDN",VK_NEXT}};
         for (auto& [k, v] : keys) if (n == k) p.code = v;
         if (n.size() == 1 && isalnum((unsigned char)n[0])) p.code = toupper((unsigned char)n[0]);
 #else
@@ -580,6 +645,7 @@ int main(int argc, char** argv) {
     bool force_launcher = false, no_launcher = false;
     std::set<std::string> test_cheats;
     std::string render_gpu_arg;   // --render-gpu NAME (tests); else the player setting
+    bool graphics_api_arg = false;   // --graphics-api given: it wins over graphics_api= in hangtime.ini
     std::string pak_dir_arg;      // --pak-dir PATH (tests); players: <data folder>/saves
     for (int i = 1; i < argc; ++i)
         if (!strcmp(argv[i], "--partition") && i + 2 < argc) {   // verify_partition.py: the runtime's own partition
@@ -611,6 +677,8 @@ int main(int argc, char** argv) {
             fflush(stdout);
             return r.state == UpdateStatus::Failed ? 2 : 0;
         }
+        else if (!strcmp(argv[i], "--prepare"))   // RecompLauncher's setup step: build the game module (no window)
+            return prepare_game(i + 1 < argc ? argv[i + 1] : "");
         else if (!strcmp(argv[i], "--version")) {   // CI smoke test: the runtime starts (no ROM, no window)
             printf("hangtime runtime %s (game module API %u)\n", HANGTIME_VERSION, (unsigned)HANGTIME_GAME_API_VERSION);
             fflush(stdout);
@@ -668,7 +736,7 @@ int main(int argc, char** argv) {
         else if (!strcmp(argv[i], "--present-blocking")) hangtime_video.present_blocking = true;
         else if (!strcmp(argv[i], "--dl-check")) hangtime_video.dl_check = true;
         else if (!strcmp(argv[i], "--dl-delay-ms") && i + 1 < argc) hangtime_video.dl_delay_ms = atoi(argv[++i]);
-        else if (!strcmp(argv[i], "--graphics-api") && i + 1 < argc) hangtime_video.vulkan = !strcmp(argv[++i], "vulkan");
+        else if (!strcmp(argv[i], "--graphics-api") && i + 1 < argc) { hangtime_video.vulkan = !strcmp(argv[++i], "vulkan"); graphics_api_arg = true; }
         else if (!strcmp(argv[i], "--resolution") && i + 1 < argc) hangtime_video.resolution = atof(argv[++i]);
         else if (!strcmp(argv[i], "--fullscreen")) fullscreen_flag = true;
         else if (!strcmp(argv[i], "--windowed")) windowed_flag = true;
@@ -702,7 +770,12 @@ int main(int argc, char** argv) {
         }
         else rom_path = argv[i];
     }
+    // Started by RecompLauncher with the player's ROM (recomplauncher.json "start"): its game page
+    // already holds the settings, so Play goes straight into the game (--launcher still opens ours).
+    if (launcher_managed() && !rom_path.empty() && !force_launcher) no_launcher = true;
     launcher_setup_log(console);
+    if (launcher_managed()) fprintf(stderr, "RECOMPLAUNCHER %s mode=%s data=%s\n", getenv("RECOMPLAUNCHER_VERSION") ? getenv("RECOMPLAUNCHER_VERSION") : "?",
+                                    launcher_bigpicture() ? "bigpicture" : "desktop", launcher_utf8(launcher_data_dir()).c_str());
 #ifdef _WIN32
     // Opt out of Windows power throttling (EcoQoS) and coarse timers: an unfocused window was
     // otherwise throttled to ~53 presented frames/s (game logic slower than real time).
@@ -792,6 +865,7 @@ int main(int argc, char** argv) {
         if (auto it = settings.extra.find("keyboard_player"); it != settings.extra.end()) keyboard_player = std::clamp(atoi(it->second.c_str()), 1, 4) - 1;
         if (auto it = settings.extra.find("controllers"); it != settings.extra.end()) always_four = it->second == "4";
         if (auto it = settings.extra.find("pad_order"); it != settings.extra.end()) set_pad_order(it->second);
+        if (auto it = settings.extra.find("graphics_api"); !graphics_api_arg && it != settings.extra.end()) hangtime_video.vulkan = it->second == "vulkan";
     }
     if (!pad_order_arg.empty()) set_pad_order(pad_order_arg);
     if (keyboard_player_arg) keyboard_player = std::clamp(keyboard_player_arg, 1, 4) - 1;
@@ -804,6 +878,8 @@ int main(int argc, char** argv) {
     }
     int window_mode = background ? 0 : settings.window_mode;
     if (fullscreen_flag && window_mode == 0) window_mode = 1;
+    // RecompLauncher's Big Picture (controller) view: full screen like the launcher, this run only.
+    if (!background && launcher_bigpicture() && window_mode == 0) window_mode = 1;
     if (windowed_flag) window_mode = 0;
     bool fullscreen = window_mode != 0;
     if (settings.widescreen && !background) hangtime_video.widescreen = true;
@@ -840,6 +916,37 @@ int main(int argc, char** argv) {
     };
     if (fullscreen) apply_fullscreen();
     if (focus) SDL_RaiseWindow(window);
+    // In-game menu (ingame_menu.hpp): player runs only; test runs (--background) keep the plain path.
+    const bool menu_enabled = !background;
+    if (menu_enabled) ingame_menu_init(window);
+    // Settings edited in the menu, applied while the game is still paused at its input poll.
+    auto apply_menu_settings = [&](const LauncherSettings& n) {
+        auto ex = [](const LauncherSettings& s, const char* k) { auto it = s.extra.find(k); return it == s.extra.end() ? std::string() : it->second; };
+        const bool ws = n.widescreen != settings.widescreen, wm = n.window_mode != settings.window_mode;
+        const bool video = n.resolution != settings.resolution || n.msaa != settings.msaa
+                        || ex(n, "upscale2d") != ex(settings, "upscale2d") || ex(n, "three_point") != ex(settings, "three_point");
+        settings = n;
+        launcher_save_settings(settings);
+        master_volume = settings.master_volume;
+        bindings = InputBindings::defaults(); bindings.load(settings.extra);
+        if (const std::string v = ex(settings, "keyboard_player"); !v.empty()) keyboard_player = std::clamp(atoi(v.c_str()), 1, 4) - 1;
+        if (const std::string v = ex(settings, "controllers"); !v.empty()) always_four = v == "4";
+        if (const std::string v = ex(settings, "pad_order"); !v.empty()) set_pad_order(v);
+        cheats_configure(settings.cheats);   // the game applies cheats at its next matchup screen
+        if (video) {
+            hangtime_video.resolution = settings.resolution > 0 ? settings.resolution / 240.0 : 0;
+            hangtime_video.msaa = settings.msaa;
+            const std::string up = ex(settings, "upscale2d"), tp = ex(settings, "three_point");
+            hangtime_video.upscale2d = up.empty() ? -1 : std::clamp(atoi(up.c_str()), 0, 2);
+            hangtime_video.three_point = tp.empty() ? -1 : atoi(tp.c_str()) != 0;
+            hangtime_video_changed = true;
+        }
+        if (ws) {   // as F10
+            hangtime_ws_toggle_request = true;
+            if (!fullscreen) { int w = 0, h = 0; SDL_GetWindowSize(window, &w, &h); SDL_SetWindowSize(window, (int)(h * (settings.widescreen ? hangtime_video.aspect_ratio : 4.0 / 3.0)), h); }
+        }
+        if (wm) { window_mode = settings.window_mode; fullscreen = window_mode != 0; apply_fullscreen(); }
+    };
     for (int v = 0; v < want_virtual_pads; ++v) {   // tests: virtual pads take players 1..N first
         const int index = SDL_JoystickAttachVirtual(SDL_JOYSTICK_TYPE_GAMECONTROLLER, SDL_CONTROLLER_AXIS_MAX, SDL_CONTROLLER_BUTTON_MAX, 0);
         SDL_Joystick* vp = index >= 0 ? SDL_JoystickOpen(index) : nullptr;
@@ -867,6 +974,12 @@ int main(int argc, char** argv) {
     static const ultramodern::error_handling::callbacks_t error_callbacks{.message_box = message_box};
     static const ultramodern::threads::callbacks_t threads_callbacks{};
     ultramodern::set_callbacks(rsp_callbacks, renderer_callbacks, audio_callbacks, input_callbacks, gfx_callbacks, events_callbacks, error_callbacks, threads_callbacks);
+    // Interrupt messages to a full game queue: N64ModernRuntime's defaults (librecomp's start-up,
+    // which this runtime does not use, sets them): SI/SP/DP/timer messages wait for room instead of
+    // being dropped; VI and AI are dropped as on hardware. Without it every source was dropped, so
+    // after the in-game menu's pause (VI messages pile up while the game waits) the controller
+    // read's SI message was lost behind them and the game never continued.
+    ultramodern::set_message_queue_control(ultramodern::MessageQueueControl{});
 
     // RDRAM: reserve librecomp's allocation size, commit the accessible region.
 #ifdef _WIN32
@@ -901,16 +1014,13 @@ int main(int argc, char** argv) {
         SDL_Event e;
         while (SDL_PollEvent(&e)) {
             if (e.type == SDL_QUIT) quit_requested = true;
+            if (menu_enabled && ingame_menu_event(e, settings)) continue;   // F1 / Esc / Back+Start / Guide, and all input while open
             if (e.type == SDL_KEYDOWN && !e.key.repeat && !background && (e.key.keysym.sym == SDLK_F11 ||
                     (e.key.keysym.sym == SDLK_RETURN && (e.key.keysym.mod & KMOD_ALT)))) {  // F11 / Alt+Enter
                 fullscreen = !fullscreen;
                 if (fullscreen && window_mode == 0) window_mode = 1;
                 apply_fullscreen();
                 settings.window_mode = fullscreen ? window_mode : 0; launcher_save_settings(settings);
-            }
-            if (e.type == SDL_KEYDOWN && !e.key.repeat && !background && e.key.keysym.sym == SDLK_F1) {   // F1: back to the launcher
-                launcher_save_settings(settings);
-                if (launcher_restart({"--launcher"})) quit_requested = true;
             }
             if (e.type == SDL_KEYDOWN && !e.key.repeat && !background && e.key.keysym.sym == SDLK_F10) {   // F10: 16:9 widescreen on/off
                 settings.widescreen = !settings.widescreen; launcher_save_settings(settings);
@@ -922,6 +1032,16 @@ int main(int argc, char** argv) {
             }
             if (e.type == SDL_CONTROLLERDEVICEADDED) pad_assign(e.cdevice.which);      // first free player slot
             if (e.type == SDL_CONTROLLERDEVICEREMOVED) pad_release(e.cdevice.which);   // unplugged: free its slot
+        }
+        if (menu_enabled) {   // the menu closed: apply its settings, then let the game continue (or leave)
+            const IngameMenuResult r = ingame_menu_update();
+            if (r.action != IngameAction::None) {
+                apply_menu_settings(r.settings);
+                fprintf(stderr, "MENU settings applied\n");
+                if (r.action == IngameAction::Quit) quit_requested = true;
+                else if (r.action == IngameAction::OpenLauncher && launcher_restart({"--launcher"})) quit_requested = true;
+                if (!quit_requested) { ingame_menu_resume(); fprintf(stderr, "MENU resumed\n"); }
+            }
         }
         drive_host_presses(host_window);
         drive_ram_dumps();

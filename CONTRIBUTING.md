@@ -23,6 +23,11 @@ how you start the game (launcher settings, command line), what happened and what
 and the relevant part of `hangtime.log` (or the terminal output on Linux). Remove any personal
 paths you do not want to share.
 
+For crashes, copy `hangtime.log` before restarting. Builds with log preservation keep the
+previous run in `hangtime.prev.log`; include that file if you already restarted once.
+Windows v0.1.1 overwrites its log on restart. Include the exit code, if available, and
+whether you started directly or through another launcher.
+
 ## Pull requests
 
 1. Fork, create a branch, keep the change focused.

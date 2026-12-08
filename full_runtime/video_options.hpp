@@ -26,3 +26,5 @@ struct HangtimeVideoOptions {
 extern HangtimeVideoOptions hangtime_video;
 #include <atomic>
 extern std::atomic<bool> hangtime_ws_toggle_request;   // F10 (main thread) -> applied by the renderer (rt64_context.cpp)
+// In-game menu changed msaa / resolution / upscale2d / three_point: the renderer re-applies them.
+extern std::atomic<bool> hangtime_video_changed;

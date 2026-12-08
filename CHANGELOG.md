@@ -3,6 +3,34 @@
 All notable changes are listed here. Versions follow `MAJOR.MINOR.PATCH`; 0.x releases are
 work in progress.
 
+## [0.1.2] - 2026-12-08
+
+### Fixed
+- Four-player games no longer stop with "process context: host process limit" at tip-off or
+  later in the match. With four human players the game runs up to ~66 processes at once; the
+  runtime allowed only 64 (issue #2).
+- Windows: the previous run's log is kept as `hangtime.prev.log` (as on Linux), so a crash
+  report survives the restart after it.
+
+### Added
+- In-game pause menu: F1 or Esc (gamepad: Back+Start or Guide) opens it over the running game,
+  which pauses until you resume. Sections RESUME, GRAPHICS, CONTROLS, AUDIO, CHEATS and ABOUT,
+  with mouse, keyboard or gamepad (LB/RB switch sections, B resumes). Most settings apply on
+  resume; Render GPU, Graphics API and audio device apply at the next start. "Open the launcher"
+  and "Quit game" are in RESUME. F1 used to close the game and open the launcher.
+- Windows: launcher GRAPHICS page option "Graphics API": Direct3D 12 (default) or Vulkan, for
+  PCs where Direct3D 12 crashes or stutters (issue #3).
+- RecompLauncher support: every package carries `recomplauncher.json`. The launcher checks the
+  ROM, builds the game files with its own setup screen (`hangtime --prepare ROM`), shows the
+  settings and cheats on the game's page, and backs up saves. When the game is started by
+  RecompLauncher, settings, saves and the log live in the launcher's data folder (an existing
+  `hangtime.ini` and `saves/` next to the program are moved there once), RecompLauncher installs
+  updates (the built-in updater is off), and Big Picture mode starts fullscreen.
+
+### Changed
+- Interrupt messages to a full game message queue follow N64ModernRuntime's defaults (controller,
+  RSP, RDP and timer messages wait instead of being dropped).
+
 ## [0.1.1] - 2026-10-20
 
 ### Fixed

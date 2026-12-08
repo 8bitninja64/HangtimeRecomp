@@ -15,6 +15,7 @@
 
 struct ModuleBuildPaths {
     std::filesystem::path setup, tools, zig, import_lib, work, output;
+    std::filesystem::path ready;   // hangtime_game.ready: written last by a finished build (recomplauncher.json "done")
 };
 struct ModuleBuildProgress {
     std::atomic<float> fraction{0};
@@ -31,5 +32,8 @@ ModuleBuildPaths module_build_paths();                       // from the executa
 bool module_build_available(const ModuleBuildPaths& paths);  // the setup kit and tools are present
 // Linux: removes a loose kit and Zig cache that an earlier package left (unused once the kit is an archive).
 void module_build_tidy(const ModuleBuildPaths& paths);
-// Blocking; run it on a worker thread. Writes paths.output on success.
+// Writes paths.ready (the runtime version, module API and ROM it was built for).
+void module_mark_ready(const ModuleBuildPaths& paths);
+// Blocking; run it on a worker thread. Writes paths.output on success. The ready file is removed
+// first and written only once the module is installed, so a build cut short never looks finished.
 void module_build(const ModuleBuildPaths& paths, const std::filesystem::path& rom, ModuleBuildProgress& progress);

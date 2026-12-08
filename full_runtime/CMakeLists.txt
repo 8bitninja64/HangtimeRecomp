@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(hangtime VERSION 0.1.1 LANGUAGES C CXX)
+project(hangtime VERSION 0.1.2 LANGUAGES C CXX)
 # CI and source checks without a ROM: build only the runtime (no game module, no generated code).
 option(HANGTIME_RUNTIME_ONLY "Build only the runtime executable (no ROM needed)" OFF)
 set(CMAKE_CXX_STANDARD 20)
@@ -87,8 +87,15 @@ endfunction()
 add_library(hangtime_rt OBJECT
     main.cpp launcher.cpp launcher_ui.cpp input_map.cpp cheats.cpp dl_dump.cpp dl_guard.cpp widescreen.cpp rt64_context.cpp perf.cpp render_gpu.cpp
     game_module_loader.cpp module_builder.cpp partition.cpp controller_pak.cpp update_check.cpp "${RT64}/src/contrib/imgui/backends/imgui_impl_sdlrenderer2.cpp" runtime_support.cpp "${NATIVE}/process_context.cpp"
+    ingame_menu.cpp
     ${ULTRAMODERN_SOURCES} ${LIBRECOMP_SOURCES})
 hangtime_settings(hangtime_rt)
+# In-game menu: ImGui's D3D12 / Vulkan backends on RT64's device (plume headers, as RT64's
+# inspector is compiled; the backends themselves are in the RT64 library).
+set(PLUME_CONTRIB "${RT64}/src/contrib/plume/contrib")
+set_source_files_properties(ingame_menu.cpp PROPERTIES
+    COMPILE_DEFINITIONS IMGUI_IMPL_VULKAN_NO_PROTOTYPES
+    INCLUDE_DIRECTORIES "${PLUME_CONTRIB}/volk;${PLUME_CONTRIB}/Vulkan-Headers/include;${PLUME_CONTRIB}/VulkanMemoryAllocator/include;${PLUME_CONTRIB}/D3D12MemoryAllocator/include")
 
 # ---- game module objects (generated from the ROM) ----
 if (HANGTIME_RUNTIME_ONLY)

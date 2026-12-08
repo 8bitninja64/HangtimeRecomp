@@ -275,6 +275,7 @@ UpdateStatus update_check_now(const std::string& repo) {
 }
 
 void update_check_start(const std::string& repo) {
+    if (launcher_managed()) return;   // RecompLauncher installs every release (recomplauncher.json)
     {
         std::lock_guard<std::mutex> lock(status_mutex);
         if (status.state == UpdateStatus::Checking) return;
@@ -294,6 +295,7 @@ UpdateStatus update_check_status() {
 }
 
 bool update_can_install(const UpdateStatus& release, std::string& why) {
+    if (launcher_managed()) { why = "RecompLauncher installs updates"; return false; }
     if (release.state != UpdateStatus::Available) { why = "no newer release"; return false; }
     if (release.asset.name.empty()) { why = "the release has no package for this system"; return false; }
     if (launcher_data_dir() != launcher_exe_dir()) { why = "the program folder is not writable"; return false; }
@@ -412,6 +414,7 @@ UpdateInstallStatus update_install_now(const std::string& repo, const UpdateStat
 }
 
 void update_install_start(const std::string& repo, const UpdateStatus& release) {
+    if (launcher_managed()) return;
     {
         std::lock_guard<std::mutex> lock(status_mutex);
         const auto s = install_status.state;

@@ -13,10 +13,13 @@
 #include "video_options.hpp"
 #include "perf.hpp"
 #include "dl_guard.hpp"
+#include "ingame_menu.hpp"
 #include <thread>
 #include "hle/rt64_workload_queue.h"
 #include "hle/rt64_present_queue.h"
 
+extern "C" uint32_t hangtime_process_live();  // process_context.cpp: live host contexts
+extern "C" uint32_t hangtime_process_peak();  //   and their peak this run
 uint32_t hangtime_poll_count();  // main.cpp: game controller polls (osContStartReadData)
 std::string hangtime_dl_dump_due();  // main.cpp: --dump-dl schedule
 void hangtime_dump_dl(const uint8_t* rdram, uint32_t start, FILE* out);  // dl_dump.cpp
@@ -90,6 +93,7 @@ public:
         fprintf(stderr, "RT64 setup %s api=%s\n", setup_result == ultramodern::renderer::SetupResult::Success ? "ok" : "FAILED",
                 chosen == ultramodern::renderer::GraphicsApi::D3D12 ? "D3D12" : "Vulkan");
         if (setup_result == ultramodern::renderer::SetupResult::Success) {
+            ingame_menu_attach(app.get(), api == RT64::UserConfiguration::GraphicsAPI::Vulkan);
             const auto& d = app->device->getDescription();
             const auto& caps = app->device->getCapabilities();
             // type=cpu is a software rasterizer (e.g. Mesa llvmpipe): never a valid performance measurement.
@@ -153,6 +157,19 @@ public:
     long long dl_us = 0, present_us = 0;  // host time in display-list processing / presentation, per PROGRESS second
     void send_dummy_workload(uint32_t) override {}
     void update_screen() override {
+        if (hangtime_video_changed.exchange(false)) {   // in-game menu GRAPHICS: resolution, AA, 2D sprites, filtering
+            using UC = RT64::UserConfiguration;
+            auto& c = app->userConfig;
+            if (hangtime_video.resolution > 0) { c.resolution = UC::Resolution::Manual; c.resolutionMultiplier = hangtime_video.resolution; }
+            else c.resolution = UC::Resolution::WindowIntegerScale;
+            c.antialiasing = hangtime_video.msaa == 8 ? UC::Antialiasing::MSAA8X : hangtime_video.msaa == 4 ? UC::Antialiasing::MSAA4X
+                           : hangtime_video.msaa == 2 ? UC::Antialiasing::MSAA2X : UC::Antialiasing::None;
+            c.upscale2D = hangtime_video.upscale2d == 0 ? UC::Upscale2D::Original : hangtime_video.upscale2d == 2 ? UC::Upscale2D::All : UC::Upscale2D::ScaledOnly;
+            c.threePointFiltering = hangtime_video.three_point != 0;
+            app->updateUserConfig(true);
+            fprintf(stderr, "VIDEO changed msaa=%d resolution=%.2f upscale2d=%d three_point=%d\n", hangtime_video.msaa, hangtime_video.resolution,
+                    hangtime_video.upscale2d, hangtime_video.three_point);
+        }
         if (hangtime_ws_toggle_request.exchange(false)) {   // F10: switch presentation between frames
             const bool on = !hangtime_ws_is_enabled();
             using UC = RT64::UserConfiguration;
@@ -184,7 +201,11 @@ public:
         }
         if (present) {
             perf_gfx_phase(2);
-            app->updateScreen();
+            // In-game menu over the paused game: the VI and framebuffer stay the same, so RT64's
+            // updateScreen would queue no present and the menu (drawn in the present's render
+            // hook) would not update. RT64's forced path presents the current VI every time.
+            if (ingame_menu_is_open()) app->state->updateScreen(app->core.decodeVI(), true);
+            else app->updateScreen();
             perf_gfx_phase(0);
         } else {
             ++present_skips;
@@ -217,9 +238,9 @@ public:
                 auto u = [&](int k) { return (unsigned)(uint16_t)half(r + 2 * k); };
                 n += snprintf(stats + n, sizeof(stats) - n, "%s%u/%u/%u", p ? "," : "", u(1) + u(3), u(0) + u(2), u(12));
             }
-            fprintf(stderr, "PROGRESS vi=%u display_lists=%u origin=%08X hstart=%08X period=%d score=%d-%d polls=%u stats=%s dl_ms=%.0f present_ms=%.0f swap_hz=%u fire=%X present_skips=%u dl_races=%u\n", screens, display_lists,
+            fprintf(stderr, "PROGRESS vi=%u display_lists=%u origin=%08X hstart=%08X period=%d score=%d-%d polls=%u stats=%s dl_ms=%.0f present_ms=%.0f swap_hz=%u fire=%X present_skips=%u dl_races=%u procs=%u/%u\n", screens, display_lists,
                     vi->VI_ORIGIN_REG, vi->VI_H_START_REG, half(0x800A6662), half(0x800A6688), half(0x800A668A), hangtime_poll_count(), stats, dl_us / 1000.0, present_us / 1000.0,
-                    app->sharedQueueResources->swapChainRate, (unsigned)(uint16_t)half(0x800A6EB0), present_skips, dl_race_lists);
+                    app->sharedQueueResources->swapChainRate, (unsigned)(uint16_t)half(0x800A6EB0), present_skips, dl_race_lists, hangtime_process_live(), hangtime_process_peak());
             dl_us = present_us = 0;
             if (perf_enabled()) {   // RT64's own profilers (ms averages over their last 120 samples), as microseconds
                 auto us = [](const RT64::ProfilingTimer& t) { return (uint64_t)(t.average() * 1000.0); };

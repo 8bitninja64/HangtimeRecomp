@@ -38,5 +38,5 @@ body:
     id: log
     attributes:
       label: Log
-      description: The relevant part of hangtime.log (Windows) or the terminal output (Linux); game_build/build.log for first-start build problems.
+      description: Include hangtime.log immediately after the failure (before restarting), or hangtime.prev.log if your build preserves it. Include terminal output when launched from a terminal, and game_build/build.log for first-start build problems. Remove personal paths before sharing.
       render: text

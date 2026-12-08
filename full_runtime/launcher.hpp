@@ -24,7 +24,9 @@ struct LauncherSettings {
 };
 std::string launcher_utf8(const std::filesystem::path& p);  // UTF-8 as std::string (C++20 u8string is char8_t)
 std::filesystem::path launcher_exe_dir();
-std::filesystem::path launcher_data_dir();
+std::filesystem::path launcher_data_dir();   // RECOMPLAUNCHER_DATA when set (recomplauncher.json)
+bool launcher_managed();      // started by RecompLauncher (RECOMPLAUNCHER=1): it installs updates
+bool launcher_bigpicture();   // ... from its Big Picture (controller) view: start full screen
 LauncherSettings launcher_load_settings();
 void launcher_save_settings(const LauncherSettings& s);
 std::string launcher_sha256_hex(const std::vector<uint8_t>& data);

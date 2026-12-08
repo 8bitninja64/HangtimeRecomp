@@ -1,0 +1,194 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "HangtimeRecomp",
+  "repo": "8bitninja64/HangtimeRecomp",
+  "inputs": [
+    {
+      "id": "game",
+      "role": "game",
+      "label": "Your NBA Hangtime ROM for the N64, USA release (NXGE): .z64, .n64 or .v64.",
+      "help": "The first setup builds the game from your ROM on your PC (a few minutes, once). Nothing of the game is downloaded.",
+      "formats": [{ "type": "file", "extensions": ["z64", "n64", "v64"] }],
+      "check": { "ids": ["NXGE"] },
+      "dumps": [{ "name": "USA", "size": 12582912, "crc32": "714cf532" }]
+    }
+  ],
+  "start": {
+    "program": ["hangtime.exe", "hangtime"],
+    "args": ["{input:game}"]
+  },
+  "prepare": {
+    "program": ["hangtime.exe", "hangtime"],
+    "args": ["--prepare", "{input:game}"],
+    "label": "Building the game from your ROM",
+    "done": ["{data}/hangtime_game.ready"]
+  },
+  "config": [
+    {
+      "id": "main",
+      "format": "ini",
+      "file": [{ "path": "{data}/hangtime.ini" }],
+      "game_path": "rom"
+    }
+  ],
+  "saves": ["{data}/saves", "{data}/hangtime.ini"],
+  "folders": {
+    "saves": [{ "path": "{data}/saves" }],
+    "logs": [{ "path": "{data}" }],
+    "data": [{ "path": "{data}" }]
+  },
+  "actions": [
+    { "id": "saves", "label": "Open Saves Folder", "help": "One Controller Pak file per controller: records, created players and options.", "open": "saves" }
+  ],
+  "exit_codes": {
+    "0": "ok",
+    "1": "The game could not start. hangtime.log in the game's data folder says why."
+  },
+  "groups": [{ "id": "Advanced", "advanced": true }, { "id": "Cheats", "advanced": true }],
+  "settings": [
+    {
+      "id": "window", "label": "Window", "group": "Display",
+      "help": "F11 or Alt+Enter switches while you play. Big Picture mode always starts full screen.",
+      "choices": [
+        { "label": "Windowed", "set": { "window_mode": "0" } },
+        { "label": "Borderless fullscreen", "set": { "window_mode": "1" } },
+        { "label": "Exclusive fullscreen", "set": { "window_mode": "2" } }
+      ],
+      "defaults": { "window_mode": "0" }
+    },
+    {
+      "id": "widescreen", "label": "Aspect ratio", "group": "Display",
+      "help": "16:9 shows more of the court at the sides during play; menus and stats screens stay 4:3. F10 switches while you play.",
+      "choices": [
+        { "label": "True 16:9 widescreen", "set": { "widescreen": "1" } },
+        { "label": "Original 4:3", "set": { "widescreen": "0" } }
+      ],
+      "defaults": { "widescreen": "1" }
+    },
+    {
+      "id": "resolution", "label": "Render resolution", "group": "Display",
+      "help": "Automatic draws at your window's or screen's size. A fixed height above your screen's is supersampled (sharper, slower).",
+      "choices": [
+        { "label": "Automatic", "set": { "resolution": "0" } },
+        { "label": "720p", "set": { "resolution": "720" } },
+        { "label": "1080p", "set": { "resolution": "1080" } },
+        { "label": "1440p", "set": { "resolution": "1440" } },
+        { "label": "2160p (4K)", "set": { "resolution": "2160" } }
+      ],
+      "defaults": { "resolution": "0" }
+    },
+    {
+      "id": "msaa", "label": "Anti-aliasing", "group": "Display",
+      "help": "Smooths jagged edges (MSAA).",
+      "choices": [
+        { "label": "Off", "set": { "msaa": "0" } },
+        { "label": "2x", "set": { "msaa": "2" } },
+        { "label": "4x", "set": { "msaa": "4" } },
+        { "label": "8x", "set": { "msaa": "8" } }
+      ],
+      "defaults": { "msaa": "0" }
+    },
+    {
+      "id": "sprites", "label": "2D sprites", "group": "Display",
+      "help": "The players and other sprites. Original resolution is the N64's look.",
+      "choices": [
+        { "label": "Upscale scaled sprites", "set": { "upscale2d": "1" } },
+        { "label": "Original resolution", "set": { "upscale2d": "0" } },
+        { "label": "Upscale all", "set": { "upscale2d": "2" } }
+      ],
+      "defaults": { "upscale2d": "1" }
+    },
+    {
+      "id": "filtering", "label": "Texture filtering", "group": "Display",
+      "choices": [
+        { "label": "N64 3-point (original)", "set": { "three_point": "1" } },
+        { "label": "Standard bilinear", "set": { "three_point": "0" } }
+      ],
+      "defaults": { "three_point": "1" }
+    },
+    {
+      "id": "keyboard_player", "label": "Keyboard plays as", "group": "Controls",
+      "help": "Gamepads take players 1 to 4 in the order they connect.",
+      "choices": [
+        { "label": "Player 1", "set": { "keyboard_player": "1" } },
+        { "label": "Player 2", "set": { "keyboard_player": "2" } },
+        { "label": "Player 3", "set": { "keyboard_player": "3" } },
+        { "label": "Player 4", "set": { "keyboard_player": "4" } }
+      ],
+      "defaults": { "keyboard_player": "1" }
+    },
+    {
+      "id": "second_pad", "label": "Second gamepad", "group": "Controls",
+      "help": "Teammates share a side; head-to-head puts the second player on the other team.",
+      "choices": [
+        { "label": "Player 2 (teammates)", "set": { "pad_order": "1234" } },
+        { "label": "Player 3 (head-to-head)", "set": { "pad_order": "1324" } }
+      ],
+      "defaults": { "pad_order": "1234" }
+    },
+    {
+      "id": "controllers", "label": "Controllers", "group": "Controls",
+      "help": "The game looks for controllers when it starts: connect every player's gamepad before Play, or choose Always four.",
+      "choices": [
+        { "label": "Connected gamepads + keyboard", "set": { "controllers": "auto" } },
+        { "label": "Always four (plug in later)", "set": { "controllers": "4" } }
+      ],
+      "defaults": { "controllers": "auto" }
+    },
+    {
+      "id": "volume", "label": "Master volume", "group": "Audio",
+      "help": "Music and effects volumes are in the game's own GAME OPTIONS menu.",
+      "slider": { "key": "master_volume", "min": 0, "max": 100, "step": 5, "format": "%.0f" },
+      "defaults": { "master_volume": "100" }
+    },
+    {
+      "id": "graphics_api", "label": "Graphics API", "group": "Advanced",
+      "help": "Windows only (Linux always uses Vulkan). Try Vulkan if the game crashes or stutters with Direct3D 12 on your PC.",
+      "choices": [
+        { "label": "Direct3D 12", "set": { "graphics_api": "d3d12" } },
+        { "label": "Vulkan", "set": { "graphics_api": "vulkan" } }
+      ],
+      "defaults": { "graphics_api": "d3d12" }
+    },
+    { "id": "cheat_unlimited_turbo", "label": "Unlimited Turbo", "group": "Cheats", "help": "The game's own cheat: the turbo meter never drains. Applies at the next matchup screen.",
+      "choices": [{ "label": "Off", "set": { "cheat.unlimited_turbo": "0" } }, { "label": "On", "set": { "cheat.unlimited_turbo": "1" } }], "defaults": { "cheat.unlimited_turbo": "0" } },
+    { "id": "cheat_hyper_speed", "label": "Hyper Speed", "group": "Cheats", "help": "The game's own cheat: players run faster.",
+      "choices": [{ "label": "Off", "set": { "cheat.hyper_speed": "0" } }, { "label": "On", "set": { "cheat.hyper_speed": "1" } }], "defaults": { "cheat.hyper_speed": "0" } },
+    { "id": "cheat_max_power", "label": "Maximum Power", "group": "Cheats", "help": "The game's own cheat: stronger pushes and dunks.",
+      "choices": [{ "label": "Off", "set": { "cheat.max_power": "0" } }, { "label": "On", "set": { "cheat.max_power": "1" } }], "defaults": { "cheat.max_power": "0" } },
+    { "id": "cheat_max_steal", "label": "Maximum Steal", "group": "Cheats", "help": "The game's own cheat: steals succeed more often.",
+      "choices": [{ "label": "Off", "set": { "cheat.max_steal": "0" } }, { "label": "On", "set": { "cheat.max_steal": "1" } }], "defaults": { "cheat.max_steal": "0" } },
+    { "id": "cheat_no_pushing", "label": "No Pushing", "group": "Cheats", "help": "The game's own cheat: pushing is disabled.",
+      "choices": [{ "label": "Off", "set": { "cheat.no_pushing": "0" } }, { "label": "On", "set": { "cheat.no_pushing": "1" } }], "defaults": { "cheat.no_pushing": "0" } },
+    { "id": "cheat_legal_goaltending", "label": "Legal Goaltending", "group": "Cheats", "help": "The game's own cheat: goaltending is allowed.",
+      "choices": [{ "label": "Off", "set": { "cheat.legal_goaltending": "0" } }, { "label": "On", "set": { "cheat.legal_goaltending": "1" } }], "defaults": { "cheat.legal_goaltending": "0" } },
+    { "id": "cheat_stealth_turbo", "label": "Stealth Turbo", "group": "Cheats", "help": "The game's own cheat: turbo use is not shown.",
+      "choices": [{ "label": "Off", "set": { "cheat.stealth_turbo": "0" } }, { "label": "On", "set": { "cheat.stealth_turbo": "1" } }], "defaults": { "cheat.stealth_turbo": "0" } },
+    { "id": "cheat_baby_mode", "label": "Baby Mode", "group": "Cheats", "help": "The game's own cheat: small players.",
+      "choices": [{ "label": "Off", "set": { "cheat.baby_mode": "0" } }, { "label": "On", "set": { "cheat.baby_mode": "1" } }], "defaults": { "cheat.baby_mode": "0" } },
+    { "id": "cheat_big_head", "label": "Big Head Mode", "group": "Cheats", "help": "The game's own cheat: player 1 has a big head. Not together with Huge Head Mode.",
+      "choices": [{ "label": "Off", "set": { "cheat.big_head": "0" } }, { "label": "On", "set": { "cheat.big_head": "1" } }], "defaults": { "cheat.big_head": "0" } },
+    { "id": "cheat_huge_head", "label": "Huge Head Mode", "group": "Cheats", "help": "The game's own cheat: player 1 has a huge head. Not together with Big Head Mode.",
+      "choices": [{ "label": "Off", "set": { "cheat.huge_head": "0" } }, { "label": "On", "set": { "cheat.huge_head": "1" } }], "defaults": { "cheat.huge_head": "0" } },
+    { "id": "cheat_no_music", "label": "No Music", "group": "Cheats", "help": "The game's own cheat: no music during the match.",
+      "choices": [{ "label": "Off", "set": { "cheat.no_music": "0" } }, { "label": "On", "set": { "cheat.no_music": "1" } }], "defaults": { "cheat.no_music": "0" } },
+    { "id": "cheat_aba_ball", "label": "ABA Basketball", "group": "Cheats", "help": "The game's own cheat: a red, white and blue ball.",
+      "choices": [{ "label": "Off", "set": { "cheat.aba_ball": "0" } }, { "label": "On", "set": { "cheat.aba_ball": "1" } }], "defaults": { "cheat.aba_ball": "0" } },
+    { "id": "cheat_rooftop", "label": "Rooftop Court", "group": "Cheats", "help": "The game's own cheat: play on the rooftop court.",
+      "choices": [{ "label": "Off", "set": { "cheat.rooftop": "0" } }, { "label": "On", "set": { "cheat.rooftop": "1" } }], "defaults": { "cheat.rooftop": "0" } },
+    { "id": "cheat_no_drift", "label": "No Drift", "group": "Cheats", "help": "The game's own cheat: no drifting in the air.",
+      "choices": [{ "label": "Off", "set": { "cheat.no_drift": "0" } }, { "label": "On", "set": { "cheat.no_drift": "1" } }], "defaults": { "cheat.no_drift": "0" } },
+    { "id": "cheat_no_tag_arrow", "label": "No Tag Arrow", "group": "Cheats", "help": "The game's own cheat: hides player 1's arrow.",
+      "choices": [{ "label": "Off", "set": { "cheat.no_tag_arrow": "0" } }, { "label": "On", "set": { "cheat.no_tag_arrow": "1" } }], "defaults": { "cheat.no_tag_arrow": "0" } },
+    { "id": "cheat_no_cpu_assist", "label": "No CPU Assistance", "group": "Cheats", "help": "The game's own cheat: turns off the computer's catch-up help.",
+      "choices": [{ "label": "Off", "set": { "cheat.no_cpu_assist": "0" } }, { "label": "On", "set": { "cheat.no_cpu_assist": "1" } }], "defaults": { "cheat.no_cpu_assist": "0" } },
+    { "id": "cheat_shot_percentage", "label": "Show Shot Percentage", "group": "Cheats", "help": "The game's own cheat: shows the chance of each shot.",
+      "choices": [{ "label": "Off", "set": { "cheat.shot_percentage": "0" } }, { "label": "On", "set": { "cheat.shot_percentage": "1" } }], "defaults": { "cheat.shot_percentage": "0" } },
+    { "id": "cheat_always_on_fire", "label": "Always On Fire (player 1)", "group": "Cheats", "help": "A PC extra: player 1 stays on fire all match, through the game's own fire streak.",
+      "choices": [{ "label": "Off", "set": { "cheat.always_on_fire": "0" } }, { "label": "On", "set": { "cheat.always_on_fire": "1" } }], "defaults": { "cheat.always_on_fire": "0" } }
+  ],
+  "system": {
+    "windows": { "version": "10" }
+  }
+}

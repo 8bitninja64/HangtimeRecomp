@@ -37,10 +37,44 @@ fs::path launcher_exe_dir() {
 #endif
 }
 
-// Portable when the executable's folder is writable (settings and log beside it), otherwise the
+// RecompLauncher (recomplauncher.json beside the program) starts the game with RECOMPLAUNCHER=1 and
+// installs every release itself, so the built-in updater stays off then.
+bool launcher_managed() {
+    const char* v = getenv("RECOMPLAUNCHER");
+    return v && !strcmp(v, "1");
+}
+bool launcher_bigpicture() {   // Play pressed in RecompLauncher's controller view
+    const char* v = getenv("RECOMPLAUNCHER_MODE");
+    return v && !strcmp(v, "bigpicture");
+}
+
+// Settings, saves and data written in the program's folder by a release that had no
+// recomplauncher.json yet (v0.1.1 installed through RecompLauncher ran portable there, and the
+// launcher did not know where it saved). Moved, not copied, the first time the launcher's data folder
+// is used, and only where that folder does not have its own. Remove once v0.1.1 installs are gone.
+static std::string adopted_log;   // printed into the log once it is set up (launcher_setup_log)
+static void adopt_portable_data(const fs::path& from, const fs::path& to) {
+    std::error_code ec;
+    if (fs::equivalent(from, to, ec)) return;
+    for (const char* name : {"hangtime.ini", "saves", "hangtime_data"}) {
+        const fs::path src = from / name, dst = to / name;
+        if (!fs::exists(src, ec) || fs::exists(dst, ec)) continue;
+        fs::rename(src, dst, ec);
+        adopted_log += "DATA moved " + launcher_utf8(src) + " to " + launcher_utf8(dst) + (ec ? ": " + ec.message() : std::string()) + "\n";
+    }
+}
+
+// RecompLauncher's data folder (RECOMPLAUNCHER_DATA, {install}/recompdata) when it passes one.
+// Otherwise portable when the executable's folder is writable (settings and log beside it), else the
 // per-user folder: %LOCALAPPDATA%\NBAHangtimeRecomp, or $XDG_CONFIG_HOME (~/.config)/nbahangtime.
 fs::path launcher_data_dir() {
     static const fs::path dir = [] {
+        if (const char* d = getenv("RECOMPLAUNCHER_DATA"); d && *d) {
+            const fs::path data = fs::u8path(d);
+            std::error_code ec; fs::create_directories(data, ec);
+            adopt_portable_data(launcher_exe_dir(), data);
+            return data;
+        }
         const fs::path exe = launcher_exe_dir();
         const fs::path probe = exe / "hangtime.ini.tmp";
         if (FILE* f = fopen(launcher_utf8(probe).c_str(), "ab")) { fclose(f); std::error_code ec; fs::remove(probe, ec); return exe; }
@@ -175,27 +209,47 @@ std::optional<fs::path> launcher_pick_rom() {
 // Windows GUI-subsystem executable: when nobody redirected stderr (double-click), write the log
 // to hangtime.log in the data folder; --console attaches to the launching terminal instead.
 // Linux: stderr stays a terminal, file or pipe the caller gave it; otherwise the same hangtime.log.
-void launcher_setup_log(bool console) {
+// Started by RecompLauncher: always hangtime.log in its data folder, whatever it did with stderr
+// (its crash reports attach the newest .log from there, recomplauncher.json "folders.logs").
+static void setup_log(bool console) {
+    const bool keep_caller_stderr = !launcher_managed();
 #ifdef _WIN32
     if (console && AttachConsole(ATTACH_PARENT_PROCESS)) { freopen("CONOUT$", "w", stderr); freopen("CONOUT$", "w", stdout); return; }
     const HANDLE h = GetStdHandle(STD_ERROR_HANDLE);
     // Redirected by the caller to a file or pipe (tests): keep it. A character device here is NUL
     // (shortcuts, launchers), where the log would be lost, so it goes to hangtime.log instead.
-    if (h && h != INVALID_HANDLE_VALUE && (GetFileType(h) == FILE_TYPE_DISK || GetFileType(h) == FILE_TYPE_PIPE)) return;
-    const fs::path log = launcher_data_dir() / "hangtime.log";
-    _wfreopen(log.c_str(), L"w", stderr);
+    if (keep_caller_stderr && h && h != INVALID_HANDLE_VALUE && (GetFileType(h) == FILE_TYPE_DISK || GetFileType(h) == FILE_TYPE_PIPE)) return;
 #else
     (void)console;
     struct stat st{};
-    if (isatty(STDERR_FILENO)) return;
-    if (fstat(STDERR_FILENO, &st) == 0 && (S_ISREG(st.st_mode) || S_ISFIFO(st.st_mode))) return;  // redirected by the caller
-    // The previous run's log is kept as hangtime.prev.log: after a crash the player starts again,
-    // which would otherwise overwrite the only report of it.
+    if (keep_caller_stderr && isatty(STDERR_FILENO)) return;
+    if (keep_caller_stderr && fstat(STDERR_FILENO, &st) == 0 && (S_ISREG(st.st_mode) || S_ISFIFO(st.st_mode))) return;  // redirected by the caller
+#endif
+    // Keep the previous run on both platforms: restarting after a crash must not
+    // erase the only report. If rotation fails, append rather than truncate it.
+    const fs::path log = launcher_data_dir() / "hangtime.log";
+    const fs::path previous = launcher_data_dir() / "hangtime.prev.log";
+    bool append = false;
+#ifdef _WIN32
+    // std::filesystem::rename cannot replace an existing destination on Windows.
+    if (!MoveFileExW(log.c_str(), previous.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+        const DWORD error = GetLastError();
+        append = error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND;
+    }
+    if (!_wfreopen(log.c_str(), append ? L"a" : L"w", stderr)) return;
+#else
     std::error_code ec;
-    fs::rename(launcher_data_dir() / "hangtime.log", launcher_data_dir() / "hangtime.prev.log", ec);
-    if (!freopen(launcher_utf8(launcher_data_dir() / "hangtime.log").c_str(), "w", stderr)) return;
+    fs::rename(log, previous, ec);
+    append = ec && ec != std::errc::no_such_file_or_directory;
+    if (!freopen(launcher_utf8(log).c_str(), append ? "a" : "w", stderr)) return;
 #endif
     setvbuf(stderr, nullptr, _IONBF, 0);  // a killed process must not lose the log
+    if (append) fprintf(stderr, "\nLOG: previous log could not be rotated; appending this run.\n");
+}
+
+void launcher_setup_log(bool console) {
+    setup_log(console);
+    if (!adopted_log.empty()) fputs(adopted_log.c_str(), stderr);   // data moved by launcher_data_dir()
 }
 
 bool launcher_restart(const std::vector<std::string>& args, const fs::path& exe_path) {

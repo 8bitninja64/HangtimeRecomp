@@ -26,8 +26,9 @@ first start.
 - True 16:9 widescreen (F10)
 - Resolution, anti-aliasing and sprite/texture filtering options
 
-**Launcher**
+**Launcher and in-game menu**
 - Settings for graphics, controls, audio and cheats; works with mouse, keyboard or gamepad
+- In-game pause menu (F1, Esc or Back+Start): change settings without leaving the game
 - Rebindable controls; hundreds of gamepads supported out of the box
 - Built-in updates: shows **UPDATE AVAILABLE** and installs new releases for you
 
@@ -39,6 +40,11 @@ first start.
 3. Pick your ROM. The first start builds the game from it (a minute or two, once).
 
 Your settings (`hangtime.ini`) and saves (`saves/`) live next to the program.
+
+**RecompLauncher:** the game is also set up from
+[RecompLauncher](https://recomplauncher.com/game/hangtimerecomp): drop in your ROM, it builds the
+game once, and its game page shows the settings and cheats. There, settings and saves live in the
+game's `recompdata` folder, and the launcher installs updates.
 
 **Steam Deck:** runs great. Tested on a Steam Deck with a complete match in 16:9 widescreen,
 start to final results, without a single graphical glitch. Use the Linux package; after the first
@@ -60,7 +66,7 @@ Windows: if it says `VCRUNTIME140.dll` is missing, install the
 
 | Key | Action |
 |---|---|
-| F1 | Back to the launcher |
+| F1 / Esc (gamepad: Back+Start or Guide) | Pause menu: settings, controls, cheats, launcher, quit |
 | F10 | 16:9 widescreen on/off |
 | F11 / Alt+Enter | Fullscreen |
 

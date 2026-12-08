@@ -46,6 +46,7 @@ struct Ui {
     bool rebind_wait_release = false;
     bool update_focus = false;     // UPDATE page just opened: focus its Install button
     bool restart = false;          // an update was installed: start the new version on exit
+    bool ingame = false;           // the in-game pause menu (ingame_menu.cpp), not the launcher
     ImVec2 P(float x, float y) const { return {ox + x * s, oy + y * s}; }
     float S(float v) const { return v * s; }
 };
@@ -234,7 +235,7 @@ void draw_update_tile(Ui& u, const LauncherSettings& s, bool selected, float tim
         case UpdateStatus::NoReleases: sub = "No published release found"; break;
         case UpdateStatus::Failed: sub = "Could not check: " + st.error; break;
         case UpdateStatus::Checking: sub = "Asking GitHub for the latest release"; break;
-        default: sub = update_auto(s) ? "" : "Automatic check is off (ABOUT)"; break;
+        default: sub = launcher_managed() ? "RecompLauncher installs updates" : update_auto(s) ? "" : "Automatic check is off (ABOUT)"; break;
     }
     if (sub.size() > 42) sub = sub.substr(0, 41) + "...";
     text(u, 20, t.x + 98, t.y + 54, DIM, sub.c_str());
@@ -352,10 +353,18 @@ void page_graphics(Ui& u, LauncherSettings& s) {
         if (!s.render_gpu.empty() && gi == 0) { gnames.push_back(s.render_gpu + "  (not on this system: automatic)"); gi = (int)gnames.size() - 1; }
         if (combo("Render GPU", &gi, gnames)) s.render_gpu = gi == 0 ? "" : gi <= (int)gpus.size() ? gpus[gi - 1].name : s.render_gpu;
         ImGui::TextColored(ImColor(DIM), "  Automatic = the renderer's choice; a named GPU runs Vulkan on that GPU only.");
+#ifdef _WIN32
+        // Graphics API (graphics_api= in hangtime.ini; --graphics-api overrides). The renderer has
+        // Direct3D 12 and Vulkan back ends; Vulkan helps where a Direct3D 12 driver misbehaves.
+        int api = s.extra.count("graphics_api") && s.extra["graphics_api"] == "vulkan" ? 1 : 0;
+        if (combo("Graphics API", &api, {"Direct3D 12 (default)", "Vulkan"})) s.extra["graphics_api"] = api ? "vulkan" : "d3d12";
+        ImGui::TextColored(ImColor(DIM), "  Try Vulkan if the game crashes or stutters with Direct3D 12 on your PC.");
+#endif
         ImGui::BeginDisabled();
         bool vs = true; ImGui::Checkbox("VSync (RT64 presents synced)", &vs);
         ImGui::EndDisabled();
-        ImGui::TextColored(ImColor(DIM), "Original 60 Hz game timing.  In game: F10 = 16:9, F11 / Alt+Enter = fullscreen.");
+        ImGui::TextColored(ImColor(DIM), "Original 60 Hz game timing.  In game: F1 / Esc = menu, F10 = 16:9, F11 / Alt+Enter = fullscreen.");
+        if (u.ingame) ImGui::TextColored(ImColor(GOLD), "Render GPU and Graphics API take effect the next time the game starts.");
         ImGui::PopItemWidth();
     });
 }
@@ -422,12 +431,14 @@ void page_audio(Ui& u, LauncherSettings& s) {
         }
         if (combo("Output device", &cur, devs)) s.audio_device = cur ? devs[cur] : "";
         ImGui::PopItemWidth();
+        if (u.ingame) ImGui::TextColored(ImColor(GOLD), "The output device takes effect the next time the game starts.");
     });
 }
 
 void page_cheats(Ui& u, LauncherSettings& s) {
     panel(u, [&] {
-        ImGui::TextColored(ImColor(DIM), "Applied by the game at each TONIGHT'S MATCHUP screen. None are on by default; matchup codes count for all players.");
+        ImGui::TextColored(ImColor(u.ingame ? GOLD : DIM), "%s", u.ingame ? "Changes apply at the next TONIGHT'S MATCHUP screen (the game applies cheats there)."
+                                                                          : "Applied by the game at each TONIGHT'S MATCHUP screen. None are on by default; matchup codes count for all players.");
         static const CheatInfo* focus = nullptr;
         ImGui::BeginChild("cheats", {u.S(1300), u.S(360)});
         const char* groups[] = {"GAMEPLAY", "PLAYER APPEARANCE", "SPECIAL MODES"};
@@ -490,6 +501,9 @@ void page_files(Ui& u, LauncherSettings& s) {
 void page_about(Ui& u, LauncherSettings& s) {
     panel(u, [&] {
         ImGui::Text("%s  v%s", HANGTIME_PRODUCT_NAME, HANGTIME_VERSION);
+        if (launcher_managed())   // recomplauncher.json: the launcher installs every release
+            ImGui::TextColored(ImColor(DIM), "Started from RecompLauncher: it installs updates, so this program does not check for them.");
+        else {
         bool autocheck = update_auto(s);
         if (ImGui::Checkbox("Check for updates when the launcher opens", &autocheck)) {
             s.extra["update_check"] = autocheck ? "1" : "0";
@@ -497,6 +511,7 @@ void page_about(Ui& u, LauncherSettings& s) {
         }
         ImGui::SameLine(); if (ImGui::Button("Check now")) update_check_start(update_repo_of(s));
         ImGui::TextColored(ImColor(DIM), "Asks github.com/%s for its latest release (no personal data); an update installs only when you choose it.", update_repo_of(s).c_str());
+        }
         ImGui::TextColored(ImColor(DIM), "%s",   // no build timestamp: builds are reproducible
 #ifdef _WIN32
                            "Windows x64, Direct3D 12"
@@ -553,6 +568,29 @@ void page_update(Ui& u, LauncherSettings& s) {
     });
 }
 
+// Fonts, navigation and the launcher's colours for the current ImGui context (launcher and
+// in-game menu). Returns the UI font.
+ImFont* setup_context() {
+    ImGuiIO& io = ImGui::GetIO();
+    io.IniFilename = nullptr;
+    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad;
+    io.BackendFlags |= ImGuiBackendFlags_HasGamepad;
+    const std::string font = launcher_utf8(launcher_exe_dir() / "assets" / "Roboto-Medium.ttf");
+    ImFont* f = io.Fonts->AddFontFromFileTTF(font.c_str(), 32.0f);
+    if (!f) f = io.Fonts->AddFontDefault();
+    ImGui::StyleColorsDark();
+    ImGuiStyle& st = ImGui::GetStyle();
+    st.FrameRounding = 8; st.GrabRounding = 8; st.FramePadding = {14, 8}; st.ItemSpacing = {14, 14};
+    st.Colors[ImGuiCol_FrameBg] = ImColor(rgba(26, 44, 96)); st.Colors[ImGuiCol_FrameBgHovered] = ImColor(rgba(44, 70, 140));
+    st.Colors[ImGuiCol_FrameBgActive] = ImColor(rgba(70, 90, 160)); st.Colors[ImGuiCol_CheckMark] = ImColor(GOLD);
+    st.Colors[ImGuiCol_SliderGrab] = ImColor(ORANGE); st.Colors[ImGuiCol_SliderGrabActive] = ImColor(GOLD);
+    st.Colors[ImGuiCol_Button] = ImColor(rgba(40, 64, 130)); st.Colors[ImGuiCol_ButtonHovered] = ImColor(rgba(200, 110, 30));
+    st.Colors[ImGuiCol_Header] = ImColor(rgba(60, 80, 150)); st.Colors[ImGuiCol_HeaderHovered] = ImColor(rgba(200, 110, 30));
+    st.Colors[ImGuiCol_NavCursor] = ImColor(GOLD); st.Colors[ImGuiCol_PopupBg] = ImColor(rgba(16, 26, 60, 250));
+    st.Colors[ImGuiCol_TableRowBgAlt] = ImColor(rgba(255, 255, 255, 10));
+    return f;
+}
+
 void open_page(Ui& u, LauncherSettings& s, int which) {
     static const Page map[] = {MAIN, GRAPHICS, CONTROLS, CHEATS, AUDIO, FILES, ABOUT};
     u.page = map[which];
@@ -573,22 +611,7 @@ LauncherResult run_launcher(LauncherSettings& s) {
 
     ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO();
-    io.IniFilename = nullptr;
-    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad;
-    io.BackendFlags |= ImGuiBackendFlags_HasGamepad;
-    const std::string font = launcher_utf8(launcher_exe_dir() / "assets" / "Roboto-Medium.ttf");
-    u.font = io.Fonts->AddFontFromFileTTF(font.c_str(), 32.0f);
-    if (!u.font) u.font = io.Fonts->AddFontDefault();
-    ImGui::StyleColorsDark();
-    ImGuiStyle& st = ImGui::GetStyle();
-    st.FrameRounding = 8; st.GrabRounding = 8; st.FramePadding = {14, 8}; st.ItemSpacing = {14, 14};
-    st.Colors[ImGuiCol_FrameBg] = ImColor(rgba(26, 44, 96)); st.Colors[ImGuiCol_FrameBgHovered] = ImColor(rgba(44, 70, 140));
-    st.Colors[ImGuiCol_FrameBgActive] = ImColor(rgba(70, 90, 160)); st.Colors[ImGuiCol_CheckMark] = ImColor(GOLD);
-    st.Colors[ImGuiCol_SliderGrab] = ImColor(ORANGE); st.Colors[ImGuiCol_SliderGrabActive] = ImColor(GOLD);
-    st.Colors[ImGuiCol_Button] = ImColor(rgba(40, 64, 130)); st.Colors[ImGuiCol_ButtonHovered] = ImColor(rgba(200, 110, 30));
-    st.Colors[ImGuiCol_Header] = ImColor(rgba(60, 80, 150)); st.Colors[ImGuiCol_HeaderHovered] = ImColor(rgba(200, 110, 30));
-    st.Colors[ImGuiCol_NavCursor] = ImColor(GOLD); st.Colors[ImGuiCol_PopupBg] = ImColor(rgba(16, 26, 60, 250));
-    st.Colors[ImGuiCol_TableRowBgAlt] = ImColor(rgba(255, 255, 255, 10));
+    u.font = setup_context();
     ImGui_ImplSDL2_InitForSDLRenderer(u.window, u.renderer);
     ImGui_ImplSDLRenderer2_Init(u.renderer);
 
@@ -701,7 +724,7 @@ LauncherResult run_launcher(LauncherSettings& s) {
             const bool ss = u.sel == SKIP_ITEM;
             dl()->AddRect(u.P(110, 832), u.P(140, 862), ss ? GOLD : EDGE, u.S(5), 0, u.S(3));
             if (s.skip_launcher) dl()->AddRectFilled(u.P(117, 839), u.P(133, 855), GOLD, u.S(3));
-            text(u, 24, 152, 834, ss ? GOLD : TEXT, "Start the game directly next time  (F1 in game returns here)");
+            text(u, 24, 152, 834, ss ? GOLD : TEXT, "Start the game directly next time  (F1 in game: menu, with OPEN LAUNCHER)");
             if (!u.rom_ok) text(u, 22, 330, 724, rgba(240, 120, 90), "No verified ROM yet: open GAME FILES", 0.5f);
             hints(u, "SELECT", "QUIT");
         } else {
@@ -787,4 +810,143 @@ bool run_module_setup(const std::filesystem::path& rom, std::string& error) {
     if (window) SDL_DestroyWindow(window);
     if (!progress.ok) error = "The game files could not be prepared.\n\n" + progress.error;
     return progress.ok;
+}
+
+// ---- in-game pause menu content (ingame_menu.cpp draws it over the running game) ----
+// The launcher's look and pages; sections across the top (LB/RB, PageUp/PageDown, mouse),
+// B / Esc resumes when no widget or popup is active.
+namespace {
+enum IngameSection { S_RESUME, S_GRAPHICS, S_CONTROLS, S_AUDIO, S_CHEATS, S_ABOUT, S_COUNT };
+const char* const SECTION_NAMES[] = {"RESUME", "GRAPHICS", "CONTROLS", "AUDIO", "CHEATS", "ABOUT"};
+Ui g_in;                       // the menu's Ui (font, transform, rebinding state)
+int g_section = S_RESUME;
+bool g_focus_first = false;    // focus the section's first control on the next frame
+
+void select_section(int s) {
+    g_section = (s + S_COUNT) % S_COUNT;
+    g_in.rebind_id.clear();
+    g_focus_first = true;
+    ImGui::SetWindowFocus(nullptr);
+}
+
+// Focuses the item just submitted (keyboard / gamepad start there) once after a section change.
+void focus_here_once() {
+    if (!g_focus_first) return;
+    ImGui::FocusWindow(ImGui::GetCurrentWindow());
+    ImGui::SetFocusID(ImGui::GetItemID(), ImGui::GetCurrentWindow());
+    ImGui::SetNavCursorVisibleAfterMove();
+    g_focus_first = false;
+}
+
+void page_resume(Ui& u, IngameAction& action) {
+    panel(u, [&] {
+        ImGui::TextColored(ImColor(DIM), "The game is paused. Settings changed in the other sections apply when you resume.");
+        ImGui::Spacing();
+        const ImVec2 size{u.S(560), u.S(72)};
+        if (ImGui::Button("Resume game", size)) action = IngameAction::Resume;
+        focus_here_once();
+        if (ImGui::Button("Open the launcher", size)) ImGui::OpenPopup("##launcher");
+        ImGui::SameLine(); ImGui::TextColored(ImColor(DIM), "Ends this game; PLAY in the launcher starts a new one.");
+        if (ImGui::Button("Quit game", size)) ImGui::OpenPopup("##quit");
+        ImGui::SameLine(); ImGui::TextColored(ImColor(DIM), "Records and options are saved by the game as it goes.");
+        auto confirm = [&](const char* id, const char* question, const char* yes, IngameAction act) {
+            ImGui::SetNextWindowPos(u.P(800, 560), ImGuiCond_Always, {0.5f, 0.5f});
+            if (ImGui::BeginPopupModal(id, nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove)) {
+                ImGui::TextUnformatted(question);
+                ImGui::Spacing();
+                if (ImGui::Button(yes, {u.S(260), u.S(64)})) action = act;
+                ImGui::SameLine();
+                if (ImGui::Button("Cancel", {u.S(260), u.S(64)}) || ImGui::IsKeyPressed(ImGuiKey_Escape) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight))
+                    ImGui::CloseCurrentPopup();
+                if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere(-1);   // Cancel first: no accidental quit
+                ImGui::EndPopup();
+            }
+        };
+        confirm("##launcher", "Leave this game and open the launcher?", "Open launcher", IngameAction::OpenLauncher);
+        confirm("##quit", "Quit " HANGTIME_PRODUCT_NAME "?", "Quit", IngameAction::Quit);
+    });
+}
+}
+
+void launcher_ingame_setup() {
+    g_in = Ui{};
+    g_in.ingame = true;
+    g_in.font = setup_context();
+}
+
+void launcher_ingame_open(LauncherSettings& s) {
+    g_in.bind = InputBindings::defaults(); g_in.bind.load(s.extra);
+    g_in.rebind_id.clear();
+    select_section(S_RESUME);
+}
+
+IngameAction launcher_ingame_frame(float ww, float wh, LauncherSettings& s) {
+    Ui& u = g_in;
+    u.s = std::min(ww / VW, wh / VH); u.ox = (ww - VW * u.s) / 2; u.oy = (wh - VH * u.s) / 2;
+    IngameAction action = IngameAction::None;
+    dl()->AddRectFilled({0, 0}, {ww, wh}, rgba(4, 8, 24, 205));   // the paused game stays visible behind the menu
+    title(u, false);
+    // Section tabs (mouse: click; keyboard PageUp/PageDown; gamepad LB/RB).
+    const ImGuiIO& io = ImGui::GetIO();
+    float x = 110;
+    for (int i = 0; i < S_COUNT; ++i) {
+        const float w = u.font->CalcTextSizeA(u.S(34), FLT_MAX, 0, SECTION_NAMES[i]).x / u.s + 44;
+        const ImVec2 a = u.P(x, 238), b = u.P(x + w, 286);
+        const bool sel = i == g_section, hot = io.MousePos.x >= a.x && io.MousePos.x < b.x && io.MousePos.y >= a.y && io.MousePos.y < b.y;
+        if (hot && ImGui::IsMouseClicked(0) && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId)) select_section(i);
+        dl()->AddRectFilled(a, b, sel ? rgba(60, 50, 40, 235) : hot ? rgba(30, 48, 100, 220) : rgba(16, 26, 60, 200), u.S(8));
+        dl()->AddRect(a, b, sel ? GOLD : EDGE, u.S(8), 0, u.S(sel ? 3.0f : 1.5f));
+        text(u, 30, x + 22, 244, sel ? GOLD : TEXT, SECTION_NAMES[i], 0, 2);
+        x += w + 12;
+    }
+    text(u, 22, 1490, 252, DIM, "LB / RB  or  PgUp / PgDn: sections", 1.0f);
+    switch (g_section) {
+        case S_RESUME: page_resume(u, action); break;
+        case S_GRAPHICS: page_graphics(u, s); break;
+        case S_CONTROLS: page_controls(u, s); break;
+        case S_AUDIO: page_audio(u, s); break;
+        case S_CHEATS: page_cheats(u, s); break;
+        case S_ABOUT: page_about(u, s); break;
+    }
+    if (g_focus_first && g_section != S_RESUME) {   // other sections: nav starts in the page window
+        ImGui::SetWindowFocus("##page");
+        g_focus_first = false;
+    }
+    hints(u, "SELECT", "RESUME");
+    return action;
+}
+
+bool launcher_ingame_event(const SDL_Event& e, LauncherSettings& s, IngameAction& action) {
+    Ui& u = g_in;
+    // Rebinding capture (CONTROLS): a key binds the key; Esc or F1 cancels.
+    if (g_section == S_CONTROLS && !u.rebind_id.empty()) {
+        if (e.type == SDL_KEYDOWN && u.rebind_device == 1) {
+            const SDL_Scancode sc = e.key.keysym.scancode;
+            if (sc != SDL_SCANCODE_ESCAPE && sc != SDL_SCANCODE_F1) { u.bind.keys[u.rebind_id] = {sc}; u.bind.save(s.extra); }
+            u.rebind_id.clear();
+            return true;
+        }
+        if (e.type == SDL_CONTROLLERBUTTONDOWN && u.rebind_device == 2 && e.cbutton.button == SDL_CONTROLLER_BUTTON_BACK) { u.rebind_id.clear(); return true; }
+        if (u.rebind_device == 1 && (e.type == SDL_KEYDOWN || e.type == SDL_KEYUP || e.type == SDL_TEXTINPUT)) return true;
+        if (u.rebind_device == 2 && (e.type == SDL_CONTROLLERBUTTONDOWN || e.type == SDL_CONTROLLERBUTTONUP)) return true;   // polled (pad_rebind)
+    }
+    const bool busy = ImGui::IsAnyItemActive() || ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId);
+    int step = 0;
+    if (e.type == SDL_CONTROLLERBUTTONDOWN && e.cbutton.button == SDL_CONTROLLER_BUTTON_LEFTSHOULDER) step = -1;
+    if (e.type == SDL_CONTROLLERBUTTONDOWN && e.cbutton.button == SDL_CONTROLLER_BUTTON_RIGHTSHOULDER) step = 1;
+    if (e.type == SDL_KEYDOWN && e.key.keysym.scancode == SDL_SCANCODE_PAGEUP) step = -1;
+    if (e.type == SDL_KEYDOWN && e.key.keysym.scancode == SDL_SCANCODE_PAGEDOWN) step = 1;
+    if (step) { if (!busy) select_section(g_section + step); return true; }
+    const bool back = (e.type == SDL_KEYDOWN && !e.key.repeat && (e.key.keysym.scancode == SDL_SCANCODE_ESCAPE || e.key.keysym.scancode == SDL_SCANCODE_BACKSPACE))
+                   || (e.type == SDL_CONTROLLERBUTTONDOWN && e.cbutton.button == SDL_CONTROLLER_BUTTON_B);
+    if (back && !busy) { action = IngameAction::Resume; return true; }
+    return false;
+}
+
+void launcher_ingame_pad_rebind(SDL_GameController* pad, LauncherSettings& s) {
+    Ui& u = g_in;
+    if (g_section != S_CONTROLS || u.rebind_device != 2 || u.rebind_id.empty() || !pad) return;
+    const std::string t = pad_pressed_token(pad);
+    if (u.rebind_wait_release) { if (t.empty()) u.rebind_wait_release = false; }
+    else if (!t.empty() && t != "back") { u.bind.pad[u.rebind_id] = {t}; u.rebind_id.clear(); u.bind.save(s.extra); }
 }

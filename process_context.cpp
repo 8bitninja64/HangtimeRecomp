@@ -93,6 +93,15 @@ struct Controller {
     size_t stack_bytes = 1u << 20;   // host stack per process (reserve); see §6
 };
 static thread_local Controller* t_ctl;
+// Live host contexts and their peak, readable from any thread (the renderer's PROGRESS line).
+#include <atomic>
+static std::atomic<uint32_t> g_live{0}, g_peak{0};
+static void note_count(size_t n) {
+    g_live = (uint32_t)n;
+    for (uint32_t p = g_peak; n > p && !g_peak.compare_exchange_weak(p, (uint32_t)n);) {}
+}
+extern "C" uint32_t hangtime_process_live() { return g_live; }
+extern "C" uint32_t hangtime_process_peak() { return g_peak; }
 
 static Controller& controller(uint8_t* rdram, recomp_context* ctx) {
     if (!t_ctl) {
@@ -130,6 +139,7 @@ static void transfer(Controller& c, Process* to) {
     // Move ownership to the graveyard; the fiber is destroyed later from another context.
     auto it = c.procs.find(self->stack_top);
     if (it != c.procs.end() && it->second.get() == self) { c.graveyard.push_back(std::move(it->second)); c.procs.erase(it); }
+    note_count(c.procs.size());
     to->state = PState::Running; c.current = to;
     fiber_switch(self->fiber, to->fiber);
     fail("finished context resumed", self->stack_top);
@@ -281,7 +291,13 @@ extern "C" void hangtime_process_enter(uint8_t* rdram, recomp_context* ctx) {
     auto p = std::make_unique<Process>(); p->ctl = &c;
     p->stack_top = top; p->entry_pc = pc; p->entry_a0 = arg;
     p->fiber = fiber_create(c.stack_bytes, process_main, p.get());
-    if(c.procs.size()>=64) {
+    // The game's processes live on its heap (stack tops scattered among other objects), not in a
+    // fixed pool, so this bound only stops a runaway. Four human players hold 54-61 live
+    // processes through a match (61 at tip-off) and a few more after earlier matches: the old
+    // bound of 64 aborted 4-player games at tip-off (public issue #2). A context reserves 1 MiB
+    // of address space and commits only what it touches.
+    constexpr size_t kMaxProcesses = 512;
+    if(c.procs.size()>=kMaxProcesses) {
         for (auto& [t, q] : c.procs) {
             fprintf(stderr, "  process top=%08X entry=%08X a0=%08X state=%d saves:", t, q->entry_pc, q->entry_a0, (int)q->state);
             for (auto& [buf, r] : c.saves) if (r.owner == q.get()) fprintf(stderr, " %08X->%08X", buf, r.resume_pc);
@@ -290,6 +306,7 @@ extern "C" void hangtime_process_enter(uint8_t* rdram, recomp_context* ctx) {
         fail("host process limit", top);
     }
     Process* raw = p.get(); c.procs[top] = std::move(p);
+    note_count(c.procs.size());
     transfer(c, raw);
 }
 

@@ -9,6 +9,7 @@
 #include "launcher.hpp"
 #include "partition.hpp"
 #include "branding.hpp"
+#include "game_module.hpp"
 #ifdef _WIN32
 #include <windows.h>
 #else
@@ -38,7 +39,13 @@ ModuleBuildPaths module_build_paths() {
     p.import_lib = exe / "hangtime.lib";
     p.work = data / "game_build";
     p.output = data / MODULE_NAME;
+    p.ready = data / "hangtime_game.ready";
     return p;
+}
+
+void module_mark_ready(const ModuleBuildPaths& p) {
+    std::ofstream(p.ready, std::ios::trunc) << "runtime=" << HANGTIME_VERSION << "\napi=" << HANGTIME_GAME_API_VERSION
+                                            << "\nrom_sha256=" << HANGTIME_ROM_SHA256 << "\n";
 }
 
 #ifndef _WIN32
@@ -161,6 +168,7 @@ void module_build(const ModuleBuildPaths& p, const fs::path& rom_path, ModuleBui
         g.ok = false; g.done = true;
     };
     std::error_code ec;
+    fs::remove(p.ready, ec);
     fs::remove_all(p.work, ec);
     fs::create_directories(p.work / "generated", ec);
     fs::create_directories(p.work / "obj", ec);
@@ -262,6 +270,7 @@ void module_build(const ModuleBuildPaths& p, const fs::path& rom_path, ModuleBui
     fs::rename(p.work / MODULE_NAME, p.output, ec);
     if (ec) { fs::copy_file(p.work / MODULE_NAME, p.output, fs::copy_options::overwrite_existing, ec); if (ec) return fail("Could not install the game files: " + ec.message()); }
     clean_work(p.work);
+    module_mark_ready(p);
     g.set_step("Done"); g.fraction = 1.0f;
     g.ok = true; g.done = true;
 }
