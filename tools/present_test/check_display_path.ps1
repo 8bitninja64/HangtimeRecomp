@@ -30,4 +30,4 @@ while ($true) {
     "adapter ${i}: $name  presents/s=$pps  on-screen updates/s=$ups"
     $i++
 }
-"Report these lines. The RTX line should read ~60 / ~60; 20 / 20 is the slow cross-adapter path."
+"Report these lines. The RTX line should read ~60 / ~60; 20 / 20: check NVIDIA Control Panel, Manage 3D settings, Background Application Max Frame Rate (Off; a 20 FPS cap caused it on the development laptop)."

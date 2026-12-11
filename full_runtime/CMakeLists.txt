@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(hangtime VERSION 0.1.2 LANGUAGES C CXX)
+project(hangtime VERSION 0.1.3 LANGUAGES C CXX)
 # CI and source checks without a ROM: build only the runtime (no game module, no generated code).
 option(HANGTIME_RUNTIME_ONLY "Build only the runtime executable (no ROM needed)" OFF)
 set(CMAKE_CXX_STANDARD 20)
@@ -85,7 +85,7 @@ endfunction()
 
 # ---- runtime objects (no generated or game-derived sources) ----
 add_library(hangtime_rt OBJECT
-    main.cpp launcher.cpp launcher_ui.cpp input_map.cpp cheats.cpp dl_dump.cpp dl_guard.cpp widescreen.cpp rt64_context.cpp perf.cpp render_gpu.cpp
+    main.cpp launcher.cpp launcher_ui.cpp input_map.cpp cheats.cpp recomp_options.cpp dl_dump.cpp dl_guard.cpp widescreen.cpp rt64_context.cpp perf.cpp render_gpu.cpp
     game_module_loader.cpp module_builder.cpp partition.cpp controller_pak.cpp update_check.cpp "${RT64}/src/contrib/imgui/backends/imgui_impl_sdlrenderer2.cpp" runtime_support.cpp "${NATIVE}/process_context.cpp"
     ingame_menu.cpp
     ${ULTRAMODERN_SOURCES} ${LIBRECOMP_SOURCES})

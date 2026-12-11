@@ -25,9 +25,14 @@
 //    frames, checked against the measured coverage in view_clamp). HUD keeps its positions; the
 //    game's camera and logic are untouched.
 //  * Scissor and full-screen fills: full width in live-play frames.
+//  * Edge HUD: a HUD (screen) sprite hanging over one 4:3 edge (the JUMP meters at the tip-off)
+//    is drawn against that edge of the wide view, and the game's box objects (0x80062CCC, filled
+//    rectangles such as the meter's black mask) lying on such a sprite move with it. Other HUD
+//    pieces keep their 4:3 positions.
 //  * Every other frame (menus, team select, matchup, breaks, stats): rect aspect ADJUST, so the
 //    original 320x240 picture is shown unstretched at 4:3, pillarboxed in black.
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <cstdint>
@@ -57,7 +62,9 @@ int16_t& half(uint32_t a) { return *reinterpret_cast<int16_t*>(ram + ((a & 0x1FF
 // One dispatcher call: its call site, the display-list range it produced, the sprite's true
 // screen extent (before any shift) and the shift applied.
 struct CallInfo { uint32_t caller, dl_begin, dl_end; int left, right, top, bottom; uint16_t flags; int shift; uint32_t object; bool screen; };
-struct Frame { uint32_t dl_start = 0; bool floor = false; int32_t camx = 0; std::vector<CallInfo> calls; int clamp = 0; };
+// A box object's draw (0x80062CCC): where its commands start and the rectangle it fills.
+struct BoxInfo { uint32_t dl_begin; int left, right, top, bottom; };
+struct Frame { uint32_t dl_start = 0; bool floor = false; int32_t camx = 0; std::vector<CallInfo> calls; std::vector<BoxInfo> boxes; int clamp = 0; };
 std::mutex frames_mutex;
 std::deque<Frame> frames;     // frames being built / waiting for the renderer
 Frame last_frame;             // last live frame rewritten (HANGTIME_WS_TRACE output)
@@ -114,6 +121,21 @@ extern "C" void hangtime_ws_floor(uint8_t* rdram, recomp_context*) {          //
     ram = rdram;
     std::lock_guard<std::mutex> lock(frames_mutex);
     if (!frames.empty()) { frames.back().floor = true; frames.back().camx = (int32_t)word(CAMERA_X); }
+}
+
+// Box draw routine 0x80062CCC(object, view): x/y from object+0xC/+0x10 (16.16), width/height from
+// its state (object+0x2C) +0x1A/+0x1C; screen coordinates (no camera). State flag 0x2000 takes
+// another path that this does not describe: not recorded.
+extern "C" void hangtime_ws_box(uint8_t* rdram, recomp_context* ctx) {
+    if (!hangtime_ws_enabled) return;
+    ram = rdram;
+    const uint32_t object = (uint32_t)ctx->r4, state = word(object + 0x2C);
+    if ((uint16_t)half(state) & 0x2000) return;
+    const int x = (int32_t)word(object + 0xC) >> 16, y = (int32_t)word(object + 0x10) >> 16;
+    const int w = (uint16_t)half(state + 0x1A), h = (uint16_t)half(state + 0x1C);
+    std::lock_guard<std::mutex> lock(frames_mutex);
+    if (frames.empty() || !frames.back().floor) return;   // only live-play frames
+    frames.back().boxes.push_back({word(DL_POINTER), x, x + w - 1, y, y + h - 1});
 }
 
 extern "C" void hangtime_ws_sprite_begin(uint8_t* rdram, recomp_context* ctx) {  // 0x8005B770 entry
@@ -213,8 +235,8 @@ struct Out {
     }
 };
 uint32_t phys(uint32_t a, const uint32_t* seg) { return (seg[(a >> 24) & 0xF] + (a & 0xFFFFFF)) & 0x7FFFFF; }
-void ex_texrect(Out& o, uint32_t tile, bool flip, int ulx, int uly, int lrx, int lry, uint32_t st, uint32_t d) {
-    o.put(EXT << 24 | 0x000002, (tile & 7) | ORIGIN_NONE << 3 | ORIGIN_NONE << 15 | (flip ? 1u << 7 : 0));
+void ex_texrect(Out& o, uint32_t tile, bool flip, int ulx, int uly, int lrx, int lry, uint32_t st, uint32_t d, uint32_t origin = ORIGIN_NONE) {
+    o.put(EXT << 24 | 0x000002, (tile & 7) | origin << 3 | origin << 15 | (flip ? 1u << 7 : 0));
     o.put((uint32_t)(uint16_t)ulx << 16 | (uint16_t)uly, (uint32_t)(uint16_t)lrx << 16 | (uint16_t)lry);
     o.put(st, d);
 }
@@ -301,6 +323,34 @@ uint32_t hangtime_ws_rewrite(uint8_t* rdram, uint32_t dl) {
         return a < (it->dl_end & 0x7FFFFF) ? &*it : nullptr;
     };
     const int ext_floor = (int)std::ceil(hangtime_ws_extend) + 1;
+    // Edge HUD: a screen sprite that hangs over exactly one 4:3 edge (-1 left, +1 right; the JUMP
+    // panels: x -1..38 / 282..321 at rest) is drawn relative to that edge of the wide view (RT64
+    // extended origin LEFT / RIGHT), so it sits against the screen edge exactly as in 4:3. Pieces
+    // that only start at an edge are part of wider HUD (the score banner's bar, x 0..151, joins the
+    // NBA logo and the bar under "1ST QUARTER") and keep their places. (A computed offset instead -- the extension is 53.33 px in
+    // 16:9 -- put the meter's mask edge at another sub-pixel position than its sprite: a seam.)
+    auto anchor = [&](const CallInfo& c) {
+        if (!c.screen || (c.left < 0) == (c.right > 319)) return 0;
+        return c.left < 0 ? -1 : 1;
+    };
+    auto origin_of = [](int side) { return side < 0 ? ORIGIN_LEFT : ORIGIN_RIGHT; };
+    auto origin_x = [](int side) { return side < 0 ? 0 : -320 * 4; };   // RIGHT-origin x is relative to the right edge
+    // A box drawn on an edge HUD sprite of this frame moves with it.
+    auto box_anchor = [&](uint32_t pc) {
+        const BoxInfo* box = nullptr;
+        for (const auto& b : f.boxes) if ((b.dl_begin & 0x7FFFFF) <= pc && pc < (b.dl_begin & 0x7FFFFF) + 0x40) box = &b;
+        if (!box) return 0;
+        for (const auto& c : f.calls)
+            if (const int a = anchor(c); a && box->left >= c.left && box->right <= c.right && box->top >= c.top && box->bottom <= c.bottom) return a;
+        return 0;
+    };
+    static std::vector<std::array<int, 3>> anchored_seen;   // log each kind of anchored piece once (WSANCHOR): kind, width, side
+    auto log_anchor = [&](const char* kind, int l, int r, int t, int b, int a) {
+        const std::array<int, 3> k{kind[0], r - l, a};
+        if (anchored_seen.size() >= 64 || std::find(anchored_seen.begin(), anchored_seen.end(), k) != anchored_seen.end()) return;
+        anchored_seen.push_back(k);
+        fprintf(stderr, "WSANCHOR %s x %d..%d y %d..%d %s edge\n", kind, l, r, t, b, a < 0 ? "left" : "right");
+    };
     std::vector<const CallInfo*> moved_calls;   // diagnostic: shifted calls whose rectangles were found
     Out o;
     o.put(0x00525464, 1u << 28 | EXT);                 // gEXEnable
@@ -331,6 +381,16 @@ uint32_t hangtime_ws_rewrite(uint8_t* rdram, uint32_t dl) {
             else o.put(a, b);                                          // translucent overlay outside live play: 4:3 only
             pc += 8;
             continue;
+        }
+        if (live && op == 0xF6) {                                      // a box on an edge HUD sprite: with it
+            if (const int side = box_anchor(pc)) {
+                const int lrx = (a >> 12) & 0xFFF, lry = a & 0xFFF, ulx = (b >> 12) & 0xFFF, uly = b & 0xFFF, ox = origin_x(side);
+                log_anchor("box", ulx / 4, lrx / 4, uly / 4, lry / 4, side);
+                o.put(EXT << 24 | 0x000003, origin_of(side) | origin_of(side) << 12);
+                o.put((uint32_t)(uint16_t)(ulx + ox) << 16 | (uint16_t)uly, (uint32_t)(uint16_t)(lrx + ox) << 16 | (uint16_t)lry);
+                pc += 8;
+                continue;
+            }
         }
         if (live && op == 0xED) {                                      // scissor: whole 16:9 width
             o.put(EXT << 24 | 0x000005, (b >> 24 & 3) | ORIGIN_LEFT << 2 | ORIGIN_RIGHT << 14);
@@ -366,11 +426,13 @@ uint32_t hangtime_ws_rewrite(uint8_t* rdram, uint32_t dl) {
         if (live && (op == 0xE4 || op == 0xE5) && (word(pc + 8) >> 24) == 0xB4 && (word(pc + 16) >> 24) == 0xB3) {
             if (const CallInfo* c = call_at(pc)) {
                 // Back to the sprite's true x, plus the view clamp for world sprites (not the HUD).
-                const int move = -c->shift + (c->screen ? 0 : d);
+                const int side = anchor(*c);
+                if (side) log_anchor("sprite", c->left, c->right, c->top, c->bottom, side);
+                const int move = (-c->shift + (c->screen ? 0 : d)) * 4 + (side ? origin_x(side) : 0);   // quarter pixels
                 if (c->shift) moved_calls.push_back(c);
-                if (move) {
+                if (move || side) {
                     const int lrx = (a >> 12) & 0xFFF, lry = a & 0xFFF, ulx = (b >> 12) & 0xFFF, uly = b & 0xFFF;
-                    ex_texrect(o, (b >> 24) & 7, op == 0xE5, ulx + move * 4, uly, lrx + move * 4, lry, word(pc + 12), word(pc + 20));
+                    ex_texrect(o, (b >> 24) & 7, op == 0xE5, ulx + move, uly, lrx + move, lry, word(pc + 12), word(pc + 20), side ? origin_of(side) : ORIGIN_NONE);
                     pc += 24;
                     continue;
                 }

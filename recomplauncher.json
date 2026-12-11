@@ -137,6 +137,15 @@
       "defaults": { "controllers": "auto" }
     },
     {
+      "id": "skip_intro", "label": "Skip intro", "group": "Controls",
+      "help": "Starts on the title screen: the one-controller notice, legal screen and logos at power-on are left out, and Start is pressed for player 1 until the title menu.",
+      "choices": [
+        { "label": "Off", "set": { "skip_intro": "0" } },
+        { "label": "On", "set": { "skip_intro": "1" } }
+      ],
+      "defaults": { "skip_intro": "0" }
+    },
+    {
       "id": "volume", "label": "Master volume", "group": "Audio",
       "help": "Music and effects volumes are in the game's own GAME OPTIONS menu.",
       "slider": { "key": "master_volume", "min": 0, "max": 100, "step": 5, "format": "%.0f" },
@@ -151,6 +160,9 @@
       ],
       "defaults": { "graphics_api": "d3d12" }
     },
+    { "id": "recomp_options", "label": "RECOMP in GAME OPTIONS", "group": "Advanced",
+      "help": "Shows these settings and the cheats in the game's own OPTIONS menu (title screen), with the game's menus and controls.",
+      "choices": [{ "label": "On", "set": { "recomp_options": "1" } }, { "label": "Off", "set": { "recomp_options": "0" } }], "defaults": { "recomp_options": "1" } },
     { "id": "cheat_unlimited_turbo", "label": "Unlimited Turbo", "group": "Cheats", "help": "The game's own cheat: the turbo meter never drains. Applies at the next matchup screen.",
       "choices": [{ "label": "Off", "set": { "cheat.unlimited_turbo": "0" } }, { "label": "On", "set": { "cheat.unlimited_turbo": "1" } }], "defaults": { "cheat.unlimited_turbo": "0" } },
     { "id": "cheat_hyper_speed", "label": "Hyper Speed", "group": "Cheats", "help": "The game's own cheat: players run faster.",

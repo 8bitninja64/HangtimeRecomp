@@ -3,6 +3,31 @@
 All notable changes are listed here. Versions follow `MAJOR.MINOR.PATCH`; 0.x releases are
 work in progress.
 
+## [0.1.3] - 2026-12-11
+
+### Added
+- PC settings and cheats in the game's own menu: the title screen's OPTIONS now lists **RECOMP**
+  and **CHEATS** next to SWITCHES, SETTINGS and CONTROLLER. RECOMP has DISPLAY (window,
+  widescreen, resolution), GRAPHICS (MSAA, 2D sprites, texture filter), AUDIO, CONTROLS and SYSTEM
+  (graphics API, launcher, intro) pages, CHEATS has four pages of cheats, all drawn and driven by
+  the game's own option screens. Values apply when you leave a page. Turn it off on the launcher
+  GRAPHICS page ("RECOMP in the game's GAME OPTIONS menu") or with `recomp_options=0`. During a
+  match F1 stays the way to the settings.
+- Skip intro (off by default): the game starts on the title screen; the one-controller notice,
+  the legal screen and the logos at power-on are left out. Launcher CONTROLS page "Skip intro:
+  start on the title screen", RECOMP > SYSTEM > INTRO in the game's options, or `skip_intro=1`.
+- Launcher GRAPHICS page: a "Heavy" note when the render resolution is above your display or
+  MSAA is 8x (integrated graphics can fall below 60 fps there, and the game slows down).
+
+### Fixed
+- 16:9 widescreen: the tip-off JUMP meters sit at the screen edges instead of floating at the
+  4:3 edges.
+- No click when the in-game menu pauses the game, or when you resume: the sound now fades out
+  and back in over a few milliseconds.
+- In-game menu and launcher: with keyboard or gamepad a page now starts at its first control.
+  On ABOUT the update controls could not be selected at all. ABOUT also shows the result of
+  "Check now" (up to date, update available, or why the check failed).
+
 ## [0.1.2] - 2026-12-08
 
 ### Fixed

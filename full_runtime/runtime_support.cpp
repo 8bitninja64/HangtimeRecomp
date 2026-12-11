@@ -18,6 +18,15 @@ void hangtime_register_functions() {
             function_lookup[section.ram_addr + section.funcs[f].offset] = section.funcs[f].func;
     }
 }
+// A runtime function the game reaches through one of its own function pointers (recomp_options.cpp:
+// the RECOMP item's handler). Only at an address no game function has.
+void hangtime_register_host_function(uint32_t vram, recomp_func_t* func) {
+    if (!function_lookup.emplace(vram, func).second) {
+        fprintf(stderr, "FAIL: host function at 0x%08X collides with a game function\n", vram);
+        fflush(stderr);
+        std::abort();
+    }
+}
 extern "C" recomp_func_t* get_function(int32_t vram) {
     auto it = function_lookup.find((uint32_t)vram);
     if (it == function_lookup.end()) {

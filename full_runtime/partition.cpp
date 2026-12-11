@@ -196,6 +196,11 @@ bool hangtime_partition(const std::vector<uint8_t>& rom, HangtimePartition& out,
     for (const auto& [pc, text] : ws) first(name(func_of(pc)), pc, text);
     for (uint32_t pc : {0x8005FFACu, 0x800606D4u, 0x80061BECu, 0x8006243Cu})
         first(name(pc), pc, "hangtime_ws_object(rdram, ctx->r4, 0x" + hex(pc, true) + "u);");
+    // Box objects' draw routine (prepare_full.py comments).
+    if (!std::count_if(funcs.begin(), funcs.end(), [](const auto& f) { return f.first == 0x80062CCCu; }) || r.word(0x80062CCC) != 0x27BDFFF0u) {
+        error = "unexpected box draw routine at 0x80062CCC"; return false;
+    }
+    first(name(0x80062CCC), 0x80062CCC, "hangtime_ws_box(rdram, ctx);");
     // The player draw routine's whole-player screen cull (prepare_full.py comments).
     const std::pair<uint32_t, uint32_t> cull_words[] = {{0x80060AC8, 0x8DD90000}, {0x80060AD0, 0x07200269}, {0x80060AD8, 0x8F0F0000},
                                                         {0x80060AE0, 0x29E10140}, {0x80060AE4, 0x10200264}, {0x80061478, 0x27BD00A0}};
@@ -204,6 +209,37 @@ bool hangtime_partition(const std::vector<uint8_t>& rom, HangtimePartition& out,
     for (const auto& [pc, step] : {std::make_pair(0x80060AD0u, 0), std::make_pair(0x80060AE0u, 1), std::make_pair(0x80060AECu, 2), std::make_pair(0x80061478u, 2)})
         first(name(0x800606D4), pc, "hangtime_ws_player_cull(rdram, ctx, " + std::to_string(step) + ");");
     first(name(0x80048E60), 0x80048E60, "hangtime_cheats_matchup(rdram, ctx);");   // cheats.cpp
+    // Recomp Options (recomp_options.cpp): the pill-menu runner's entry.
+    if (!std::count_if(funcs.begin(), funcs.end(), [](const auto& f) { return f.first == 0x80052520u; }) || r.word(0x80052520) != 0x27BDFFC8u) {
+        error = "unexpected menu runner at 0x80052520"; return false;
+    }
+    first(name(0x80052520), 0x80052520, "if (hangtime_options_menu(rdram, ctx)) return;");
+    // Skip intro (main.cpp hangtime_skip_intro_screen): the first-boot one-controller notice,
+    // legal and logo screens.
+    if (r.word(0x80044150) != 0x91EF81D0u || r.word(0x800441C0) != 0x0C011DE8u || r.word(0x800441C8) != 0x0C011DD2u ||
+        r.word(0x80047910) != 0x3C05800Au || r.word(0x80047918) != 0x0C011E71u || r.word(0x8004791C) != 0x24A59E34u) {
+        error = "unexpected attract first-boot block at 0x80044150"; return false;
+    }
+    for (const uint32_t pc : {0x800477A0u, 0x80047748u, 0x800479C4u}) {
+        if (!std::count_if(funcs.begin(), funcs.end(), [pc](const auto& f) { return f.first == pc; }) || r.word(pc) != 0x27BDFFE8u) {
+            error = "unexpected intro screen routine"; return false;
+        }
+        char text[80];
+        snprintf(text, sizeof text, "if (hangtime_skip_intro_screen(rdram, ctx, 0x%08Xu)) return;", pc);
+        first(name(pc), pc, text);
+    }
+    // Audio mix rate (main.cpp hangtime_audio_config): the audio setup's entry.
+    if (r.word(0x80055E44) != 0x240F5622u || r.word(0x80055E54) != 0xAFAF0044u || r.word(0x80055E6C) != 0x27A40040u ||
+        r.word(0x80055E70) != 0x0C00015Bu || !std::count_if(funcs.begin(), funcs.end(), [](const auto& f) { return f.first == 0x8000056Cu; }) ||
+        r.word(0x8000056C) != 0x27BDFF80u) {
+        error = "unexpected audio setup at 0x8000056C"; return false;
+    }
+    first(name(0x8000056C), 0x8000056C, "hangtime_audio_config(rdram, ctx);");
+    if (!std::count_if(funcs.begin(), funcs.end(), [](const auto& f) { return f.first == 0x80052670u; }) ||
+        r.word(0x80052700) != 0xAC600008u || r.word(0x80052704) != 0x240E7530u) {
+        error = "unexpected menu build at 0x80052670"; return false;
+    }
+    first(name(0x80052670), 0x80052704, "hangtime_options_cursor(rdram, ctx);");
     int dispatch_calls = 0;
     for (const auto& [s, e] : funcs)
         for (uint32_t pc = s; pc < e; pc += 4)

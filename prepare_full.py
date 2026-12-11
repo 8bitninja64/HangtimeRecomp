@@ -83,6 +83,10 @@ for pc, text in WIDESCREEN.items():
 # view they draw with, so dispatcher calls can be attributed to world or screen (HUD) layers.
 for pc in (0x8005FFAC, 0x800606D4, 0x80061BEC, 0x8006243C):
     hook_text.setdefault((name(pc), pc), []).insert(0, f'hangtime_ws_object(rdram, ctx->r4, 0x{pc:08X}u);')
+# Box objects' draw routine (0x80062CCC: a screen-space filled rectangle, e.g. the black mask over
+# the empty part of a JUMP meter) records the box, so it can move with the HUD panel it lies on.
+assert any(s == 0x80062CCC for s, e in funcs) and rf.word(0x80062CCC) == 0x27BDFFF0
+hook_text.setdefault((name(0x80062CCC), 0x80062CCC), []).insert(0, 'hangtime_ws_box(rdram, ctx);')
 # The player draw routine's own whole-player screen cull (right edge < 0 at 0x80060AD0, left edge
 # >= 320 at 0x80060AE0/E4): widened to the 16:9 view, original registers restored after the tests
 # (fall through 0x80060AEC, skip target / function exit 0x80061478). Inert unless --widescreen.
@@ -94,6 +98,34 @@ for pc, step in ((0x80060AD0, 0), (0x80060AE0, 1), (0x80060AEC, 2), (0x80061478,
 # Cheats (full_runtime/cheats.cpp, inert unless a cheat is enabled): the matchup screen's code
 # application, where the game itself applies matchup and button-sequence cheats.
 hook_text.setdefault((name(0x80048E60), 0x80048E60), []).insert(0, 'hangtime_cheats_matchup(rdram, ctx);')
+# Recomp Options (full_runtime/recomp_options.cpp, inert when off): the pill-menu runner's entry;
+# GAME OPTIONS (menu 0x80099FE4) gets its item list with a RECOMP item.
+assert any(s == 0x80052520 for s, e in funcs) and rf.word(0x80052520) == 0x27BDFFC8
+hook_text.setdefault((name(0x80052520), 0x80052520), []).insert(0, 'if (hangtime_options_menu(rdram, ctx)) return;')
+# Skip intro (full_runtime/main.cpp hangtime_skip_intro_screen, inert unless skip_intro is on; owner's
+# decision 2026-12-11, FULL_GAME.md "Skip intro"): the attract process 0x80044120 runs, while its
+# first-boot flag (lbu 0x800981D0 at 0x80044150) is set, the legal screen 0x800477A0 and the
+# Williams/Midway logo screen 0x80047748 (each draws, then waits 159 frames; Start is ignored until
+# the block ends). Their entries return at once during that block; the attract loop's own logo
+# calls (flag clear) are untouched. Before them its controller check 0x800478C8 draws the
+# one-controller notice with 0x800479C4(proc, 0x80099E34) and waits for Start; that call returns at
+# once too (the wait stays: Skip intro's Start presses end it); the no-controller message
+# (a1 0x80099DB0) is never skipped.
+assert rf.word(0x80044150) == 0x91EF81D0 and rf.word(0x800441C0) == 0x0C011DE8 and rf.word(0x800441C8) == 0x0C011DD2
+assert rf.word(0x80047910) == 0x3C05800A and rf.word(0x80047918) == 0x0C011E71 and rf.word(0x8004791C) == 0x24A59E34
+for pc in (0x800477A0, 0x80047748, 0x800479C4):
+    assert any(s == pc for s, e in funcs) and rf.word(pc) == 0x27BDFFE8
+    hook_text.setdefault((name(pc), pc), []).insert(0, f'if (hangtime_skip_intro_screen(rdram, ctx, 0x{pc:08X}u)) return;')
+# Audio mix rate (full_runtime/main.cpp hangtime_audio_config, inert unless set): the game's audio
+# setup 0x8000056C(config), whose config+4 holds the requested rate (22050, addiu t7,zero,0x5622 /
+# sw t7,0x44(sp) at 0x80055E44/0x80055E54, config = sp+0x40 at 0x80055E6C, call at 0x80055E70).
+assert rf.word(0x80055E44) == 0x240F5622 and rf.word(0x80055E54) == 0xAFAF0044 and rf.word(0x80055E6C) == 0x27A40040 and rf.word(0x80055E70) == 0x0C00015B
+assert any(s == 0x8000056C for s, e in funcs) and rf.word(0x8000056C) == 0x27BDFF80
+hook_text.setdefault((name(0x8000056C), 0x8000056C), []).insert(0, 'hangtime_audio_config(rdram, ctx);')
+# ...and its build (0x80052670) after the cursor reset (sw zero,8(v1) at 0x80052700): a column
+# reopened by RECOMP starts on the item that was picked.
+assert any(s == 0x80052670 for s, e in funcs) and rf.word(0x80052700) == 0xAC600008 and rf.word(0x80052704) == 0x240E7530
+hook_text.setdefault((name(0x80052670), 0x80052704), []).insert(0, 'hangtime_options_cursor(rdram, ctx);')
 # Each call site of the dispatcher records its address (generated code does not set ra on jal).
 dispatch_calls = [pc for s, e in funcs for pc in range(s, e, 4) if (rf.word(pc) >> 26) == 3 and jal_target(pc, rf.word(pc)) == 0x8005B770]
 assert len(dispatch_calls) == 12, dispatch_calls

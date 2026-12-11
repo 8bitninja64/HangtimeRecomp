@@ -6,12 +6,14 @@
 #include <atomic>
 #include <cctype>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <mutex>
 #include <set>
 #include <string>
 #include <thread>
@@ -41,6 +43,7 @@
 #include "branding.hpp"
 #include "launcher_ui.hpp"
 #include "ingame_menu.hpp"
+#include "recomp_options.hpp"
 #include "input_map.hpp"
 #include "cheats.hpp"
 #include "video_options.hpp"
@@ -147,6 +150,7 @@ struct ScriptedPress { double at; uint32_t mask; Clock clock; int mode; int entr
 static std::vector<ScriptedPress> scripted;
 static const auto launch_time = std::chrono::steady_clock::now();
 static std::atomic<uint32_t> vi_count{0}, poll_count{0}, mode_entry_poll{0};
+static void audio_pause_fade();
 static std::atomic<int> current_mode{-1};
 static std::atomic<uint32_t> mode_entries[64];  // entries into each mode value so far
 static void on_vi() { perf_event('V', ++vi_count); }
@@ -165,6 +169,7 @@ static void on_poll() {  // osContStartReadData: one game input frame
     // In-game menu open: the game waits here, at its once-per-frame input poll, until it closes
     // (the last frame stays on screen; the menu's settings are applied before it continues).
     if (ingame_menu_pauses_game()) {
+        audio_pause_fade();
         fprintf(stderr, "MENU game paused poll=%u\n", poll);
         while (ingame_menu_pauses_game() && !quit_requested.load()) SDL_Delay(5);
         fprintf(stderr, "MENU game continues poll=%u\n", poll);
@@ -219,6 +224,41 @@ static uint32_t scripted_buttons() {
     }
     return b;
 }
+// Skip intro (skip_intro=1 in hangtime.ini, --skip-intro): the Start presses a player makes from
+// power-on to the title menu, made for them through this same controller callback. Only during
+// the game's first attract run (mode word 1, first entry): Start held 10 of every 20 polls (as the
+// tests' m1+1..3000/20:START), ending for good once the title menu (mode 12) is first entered or
+// the game leaves the boot/attract modes. Start dismisses the one-controller notice and opens the
+// title menu; the legal and Williams/Midway logo screens keep their own fixed durations (Start
+// does not shorten them: 3 s and 2 s with or without presses). Later attract runs are untouched.
+static bool skip_intro = false;
+static uint32_t skip_intro_buttons() {
+    static bool done = false;
+    if (!skip_intro || done) return 0;
+    const int mode = current_mode.load();
+    if (mode_entries[12].load() || (mode != 0 && mode != 1) || mode_entries[1].load() > 1) {
+        done = true;
+        fprintf(stderr, "SKIP_INTRO done poll=%u mode=%d\n", poll_count.load(), mode);
+        return 0;
+    }
+    return mode == 1 && (poll_count.load() - mode_entry_poll.load()) % 20 < 10 ? N_START : 0;
+}
+// Skip intro, the screens Start cannot skip (owner's decision 2026-12-11: "cut everything so when
+// the game starts it starts on the title screen"). The attract process 0x80044120 shows, while its
+// first-boot flag (byte 0x800981D0) is set, the legal screen 0x800477A0 and the Williams/Midway
+// logos 0x80047748, each a 159-frame wait during which the Start handler is disabled (flag
+// 0x800A7231 is set after the block). Before them the controller check 0x800478C8 draws the
+// one-controller notice with 0x800479C4(proc, 0x80099E34) and waits for Start. Hooked at the three
+// entries (prepare_full.py / partition.cpp): with skip_intro on and the flag set they return at once
+// (the message routine only for the one-controller notice; the no-controller message 0x80099DB0
+// always shows). The notice's Start wait, the rest of the attract process and the Start handler that
+// opens the title menu are the game's own; skip_intro_buttons() presses Start.
+extern "C" int hangtime_skip_intro_screen(uint8_t* rdram, recomp_context* ctx, uint32_t pc) {
+    if (!skip_intro || rdram[(0x800981D0u - 0x80000000u) ^ 3] == 0) return 0;
+    if (pc == 0x800479C4u && (uint32_t)ctx->r5 != 0x80099E34u) return 0;
+    fprintf(stderr, "SKIP_INTRO screen 0x%08X skipped poll=%u\n", pc, poll_count.load());
+    return 1;
+}
 // --input-trace: one line whenever the host input or the game's own decoded input changes.
 // game= is the game's internal button word for player 1 (0x8015CE68, built by 0x8005E804) and
 // sw= its arcade switch word (0x800A65B0, 0x80024888: 1/2/4/8 = up/down/left/right, 0x10 Shoot,
@@ -251,7 +291,7 @@ static bool get_input(int controller, uint16_t* buttons, float* x, float* y) {
     // In-game menu open, or its keys/buttons still held after closing: the game sees no input.
     if (ingame_menu_blocks_input()) { *buttons = 0; *x = *y = 0.0f; }
     if (controller != 0) return true;                                  // scripted presses and the trace are player 1's
-    const uint32_t s = scripted_buttons();
+    const uint32_t s = scripted_buttons() | skip_intro_buttons();
     *buttons |= (uint16_t)s;
     if (s & STICK_L) *x = -1.0f; if (s & STICK_R) *x = 1.0f;
     if (s & STICK_U) *y = 1.0f; if (s & STICK_D) *y = -1.0f;
@@ -284,9 +324,15 @@ static int master_volume = 100;         // percent, applied after the recording 
 static uint32_t audio_rate = 0;
 // --wav PATH: record exactly the stereo stream handed to SDL (header sizes kept current, so the
 // file stays valid when the process is killed).
-static FILE* wav_file = nullptr;
-static uint32_t wav_bytes = 0;
-static void wav_write(const int16_t* data, size_t count) {
+// --wav-output PATH: the stream after the in-game-menu silence and master volume (what is queued
+// to SDL), for checking those steps.
+struct WavRecorder { FILE* file = nullptr; uint32_t bytes = 0; };
+static WavRecorder wav_game, wav_output;
+static std::mutex audio_out_mutex;         // queue_samples / audio_pause_fade
+static float audio_gain = -1.0f;           // current output gain (ramped), -1 before the first buffer
+static std::vector<int16_t> audio_tail;    // the most recently queued output samples (8192+ frames)
+static void wav_write(WavRecorder& w, const int16_t* data, size_t count) {
+    FILE*& wav_file = w.file; uint32_t& wav_bytes = w.bytes;
     if (!wav_file || !audio_rate) return;
     if (!wav_bytes) {
         const uint32_t rate = audio_rate, byte_rate = rate * 4, fmt_size = 16;
@@ -314,11 +360,57 @@ static void queue_samples(int16_t* samples, size_t count) {
     }
     std::vector<int16_t> swapped(count);
     for (size_t i = 0; i + 1 < count; i += 2) { swapped[i] = samples[i + 1]; swapped[i + 1] = samples[i]; }
-    wav_write(swapped.data(), count);
+    wav_write(wav_game, swapped.data(), count);
     if (!audio_device) return;
-    if (ingame_menu_pauses_game()) std::fill(swapped.begin(), swapped.end(), (int16_t)0);   // menu open: silent
-    else if (master_volume < 100) for (auto& v : swapped) v = (int16_t)(v * master_volume / 100);
+    // Menu open: silent; otherwise master volume. The gain moves to its target over ~5 ms instead of
+    // jumping (see audio_pause_fade for the in-game menu), so the sound never restarts or changes
+    // volume mid-waveform with a click. Unity gain with nothing to ramp leaves the samples untouched.
+    std::lock_guard<std::mutex> lock(audio_out_mutex);
+    const float target = ingame_menu_pauses_game() ? 0.0f : master_volume / 100.0f;
+    if (audio_gain < 0) audio_gain = target;
+    if (audio_gain == 0.0f && target > 0.0f && count >= 2)
+        fprintf(stderr, "AUDIO resume ramp first=%d\n", (int)swapped[0]);
+    if (audio_gain != target || target != 1.0f) {
+        const float step = audio_rate ? 1.0f / (0.005f * audio_rate) : 1.0f;
+        for (size_t i = 0; i + 1 < count; i += 2) {
+            if (audio_gain < target) audio_gain = std::min(target, audio_gain + step); else if (audio_gain > target) audio_gain = std::max(target, audio_gain - step);
+            swapped[i] = (int16_t)std::lround(swapped[i] * audio_gain); swapped[i + 1] = (int16_t)std::lround(swapped[i + 1] * audio_gain);
+        }
+    }
+    audio_tail.insert(audio_tail.end(), swapped.begin(), swapped.end());
+    if (audio_tail.size() > 32768) audio_tail.erase(audio_tail.begin(), audio_tail.end() - 16384);
+    wav_write(wav_output, swapped.data(), count);
     SDL_QueueAudio(audio_device, swapped.data(), (uint32_t)(count * sizeof(int16_t)));
+}
+// In-game menu opening: the game thread stops at its input poll and no further audio is produced,
+// so SDL's queue would run dry mid-waveform (a click) and the sound would restart mid-waveform on
+// resume (another). Here, before the game waits, the still-unplayed queued audio (kept in
+// audio_tail) is queued again with its last ~5 ms faded to silence; queue_samples then fades the
+// first sound after the menu in. Nothing is added or dropped: the queued samples play to the end.
+static void audio_pause_fade() {
+    if (!audio_device || !audio_rate) return;
+    std::lock_guard<std::mutex> lock(audio_out_mutex);
+    SDL_LockAudioDevice(audio_device);
+    const size_t queued = SDL_GetQueuedAudioSize(audio_device) / sizeof(int16_t) & ~(size_t)1;
+    if (queued >= 2 && queued <= audio_tail.size()) {
+        std::vector<int16_t> rest(audio_tail.end() - queued, audio_tail.end());
+        const int end_value = std::max(std::abs((int)rest[queued - 2]), std::abs((int)rest[queued - 1]));
+        const size_t frames = queued / 2, fade = std::min(frames, (size_t)(0.005 * audio_rate));
+        for (size_t f = frames - fade; f < frames; f++) {
+            const float g = (float)(frames - 1 - f) / (float)fade;
+            rest[2 * f] = (int16_t)std::lround(rest[2 * f] * g); rest[2 * f + 1] = (int16_t)std::lround(rest[2 * f + 1] * g);
+        }
+        SDL_ClearQueuedAudio(audio_device);
+        SDL_QueueAudio(audio_device, rest.data(), (uint32_t)(queued * sizeof(int16_t)));
+        if (wav_output.file && wav_output.bytes >= queued * sizeof(int16_t)) {   // the recording shows what is queued
+            fseek(wav_output.file, (long)(44 + wav_output.bytes - queued * sizeof(int16_t)), SEEK_SET);
+            fwrite(rest.data(), sizeof(int16_t), queued, wav_output.file);
+            fseek(wav_output.file, 0, SEEK_END); fflush(wav_output.file);
+        }
+        fprintf(stderr, "AUDIO pause fade queued_ms=%u end_value=%d faded_ms=%u\n", (unsigned)(frames * 1000 / audio_rate), end_value, (unsigned)(fade * 1000 / audio_rate));
+    }
+    SDL_UnlockAudioDevice(audio_device);
+    audio_gain = 0.0f;   // the next sound fades in
 }
 static size_t frames_remaining() { return audio_device ? SDL_GetQueuedAudioSize(audio_device) / (2 * sizeof(int16_t)) : 0; }
 static void set_frequency(uint32_t rate) {
@@ -380,9 +472,53 @@ extern "C" void osAiGetStatus_recomp(uint8_t*, recomp_context* ctx) {
 }
 
 // ---- RSP: the game's original audio microcode, recompiled by RSPRecomp ----
+static uint32_t audio_mix_rate = 0;   // 0: the game's own 22050 Hz request (see hangtime_audio_config)
+static std::atomic<uint32_t> audio_max_cmds{0};
+static std::atomic<uint64_t> audio_ucode_ns{0}, audio_ucode_tasks{0}, audio_ucode_max_ns{0};
+static RspExitReason timed_audio_microcode(uint8_t* rdram, uint32_t ucode_addr) {
+    const auto t0 = std::chrono::steady_clock::now();
+    const RspExitReason r = hangtime_game()->audio_microcode(rdram, ucode_addr);
+    const uint64_t ns = (uint64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count();
+    audio_ucode_ns += ns;
+    const uint64_t n = ++audio_ucode_tasks;
+    if (ns > audio_ucode_max_ns.load()) audio_ucode_max_ns = ns;
+    static uint64_t queued_sum = 0, queued_min = ~0ull, queued_max = 0;
+    const uint64_t q = audio_device && audio_rate ? (uint64_t)SDL_GetQueuedAudioSize(audio_device) / 4 * 1000 / audio_rate : 0;   // ms
+    queued_sum += q; queued_min = std::min(queued_min, q); queued_max = std::max(queued_max, q);
+    if (n % 600 == 0) {
+        fprintf(stderr, "AUDIO_COST tasks=%llu mean_us=%.0f max_us=%.0f queued_ms mean=%llu min=%llu max=%llu poll=%u\n", (unsigned long long)n,
+                audio_ucode_ns.load() / 1000.0 / n, audio_ucode_max_ns.load() / 1000.0, (unsigned long long)(queued_sum / 600),
+                (unsigned long long)queued_min, (unsigned long long)queued_max, poll_count.load());
+        queued_sum = 0; queued_min = ~0ull; queued_max = 0;
+    }
+    return r;
+}
 static RspUcodeFunc* get_rsp_microcode(const OSTask* task) {
-    if (task->t.type == 2 && (uint32_t)task->t.ucode == 0x80079580 && (uint32_t)task->t.ucode_data == 0x800A35C0) return hangtime_game()->audio_microcode;
+    if (task->t.type == 2 && (uint32_t)task->t.ucode == 0x80079580 && (uint32_t)task->t.ucode_data == 0x800A35C0) {
+        // Command-list use against the game's limit (3072 commands, config built at 0x80055E48) and
+        // the audio heap (ALHeap 0x80159FD0, alHeapInit at 0x80055E2C: base, cur, len) at each new maximum.
+        const uint32_t cmds = (uint32_t)task->t.data_size / 8;
+        if (cmds > audio_max_cmds.load()) {
+            audio_max_cmds = cmds;
+            const uint32_t* heap = (const uint32_t*)(rdram_base + 0x159FD0);
+            fprintf(stderr, "AUDIO_STATS max_cmds=%u heap_used=%u/%u poll=%u\n", cmds, heap[1] - heap[0], heap[2], poll_count.load());
+        }
+        return timed_audio_microcode;
+    }
     return nullptr;
+}
+// The game's audio setup 0x8000056C(config): config+4 is the synthesis rate it requests (22050,
+// stored at 0x80055E54); the same value goes to its driver's pitch base (0x800098A0), the SDK
+// audio manager's frame and buffer sizes (0x80000760) and osAiSetFrequency. Test flag only
+// (--audio-rate N): the request is replaced before any of them reads it. Measured at 44100: pitch
+// unchanged but no added content (the samples stop at ~10 kHz), heap margin halved; not a player
+// option (FULL_GAME.md "Audio quality").
+extern "C" void hangtime_audio_config(uint8_t* rdram, recomp_context* ctx) {
+    if (!audio_mix_rate) return;
+    uint32_t& rate = *(uint32_t*)(rdram + ((uint32_t)ctx->r4 + 4 - 0x80000000u));
+    if (rate != 22050) { fprintf(stderr, "AUDIO_RATE unexpected request %u; unchanged\n", rate); return; }
+    rate = audio_mix_rate;
+    fprintf(stderr, "AUDIO_RATE synthesis %u Hz (game requested 22050)\n", rate);
 }
 
 #ifdef _WIN32
@@ -621,7 +757,8 @@ static void drive_host_presses([[maybe_unused]] HostWindow hwnd) {
         p.down = want;
         if (p.kind == 0) {
 #ifdef _WIN32
-            const bool ext = p.code == VK_LEFT || p.code == VK_RIGHT || p.code == VK_UP || p.code == VK_DOWN;
+            // extended keys (a physical keyboard sets bit 24; without it SDL reads PgUp/PgDn as keypad 9/3)
+            const bool ext = p.code == VK_LEFT || p.code == VK_RIGHT || p.code == VK_UP || p.code == VK_DOWN || p.code == VK_PRIOR || p.code == VK_NEXT;
             LPARAM l = 1 | (LPARAM)MapVirtualKeyA(p.code, MAPVK_VK_TO_VSC) << 16 | (LPARAM)(ext ? 1 : 0) << 24;
             if (!want) l |= (LPARAM)3 << 30;
             PostMessageA(hwnd, want ? WM_KEYDOWN : WM_KEYUP, p.code, l);
@@ -642,6 +779,7 @@ int main(int argc, char** argv) {
     int keyboard_player_arg = 0, controllers_arg = 0;   // --keyboard-player N, --controllers 4 (tests; else settings)
     std::string pad_order_arg;                           // --pad-order 1324
     bool background = false, focus = false, console = false, fullscreen_flag = false, windowed_flag = false;
+    bool data_dir_arg = false, no_recomp_options = false;
     bool force_launcher = false, no_launcher = false;
     std::set<std::string> test_cheats;
     std::string render_gpu_arg;   // --render-gpu NAME (tests); else the player setting
@@ -687,7 +825,8 @@ int main(int argc, char** argv) {
     for (int i = 1; i < argc; ++i) {
         if (!strcmp(argv[i], "--no-controller")) controller_connected = false;
         else if (!strcmp(argv[i], "--sample") && i + 1 < argc) sample_after_s = atoi(argv[++i]);
-        else if (!strcmp(argv[i], "--wav") && i + 1 < argc) wav_file = fopen(argv[++i], "wb");
+        else if (!strcmp(argv[i], "--wav") && i + 1 < argc) wav_game.file = fopen(argv[++i], "wb");
+        else if (!strcmp(argv[i], "--wav-output") && i + 1 < argc) wav_output.file = fopen(argv[++i], "wb");
         else if (!strcmp(argv[i], "--input-trace")) input_trace = true;
         else if (!strcmp(argv[i], "--perf") && i + 1 < argc) perf_open(argv[++i]);   // frame-timing event log (perf_report.py)
         else if (!strcmp(argv[i], "--profile-gfx") && i + 1 < argc) perf_profile_open(argv[++i]);   // gfx-thread stack samples (profile_report.py)
@@ -697,6 +836,8 @@ int main(int argc, char** argv) {
         }
         else if (!strcmp(argv[i], "--keyboard-player") && i + 1 < argc) keyboard_player_arg = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--controllers") && i + 1 < argc) controllers_arg = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--skip-intro")) skip_intro = true;   // tests; players: skip_intro=1
+        else if (!strcmp(argv[i], "--audio-rate") && i + 1 < argc) audio_mix_rate = (uint32_t)atoi(argv[++i]);   // test only (hangtime_audio_config)
         else if (!strcmp(argv[i], "--pad-order") && i + 1 < argc) pad_order_arg = argv[++i];
         else if (!strcmp(argv[i], "--no-keyboard")) use_keyboard = false;
         else if (!strcmp(argv[i], "--cheat") && i + 1 < argc) test_cheats.insert(argv[++i]);   // tests: enable a cheat (settings ignored)
@@ -748,6 +889,8 @@ int main(int argc, char** argv) {
             (dl ? dl_dumps : ram_dumps).push_back(d);
         }
         else if (!strcmp(argv[i], "--background")) background = true;  // tests: open without taking keyboard focus
+        else if (!strcmp(argv[i], "--data-dir") && i + 1 < argc) { launcher_set_data_dir(std::filesystem::u8path(argv[++i])); data_dir_arg = true; }   // tests: settings in a folder of their own
+        else if (!strcmp(argv[i], "--no-recomp-options")) no_recomp_options = true;   // GAME OPTIONS exactly as the game has it
         else if (!strcmp(argv[i], "--focus")) focus = true;   // with --background: test settings, but the window takes focus (performance runs)
         else if ((!strcmp(argv[i], "--press") || !strcmp(argv[i], "--press-frame") || !strcmp(argv[i], "--press-poll")) && i + 1 < argc) {
             const Clock clock = !strcmp(argv[i], "--press") ? Clock::Wall : !strcmp(argv[i], "--press-frame") ? Clock::Vi : Clock::Poll;
@@ -788,8 +931,10 @@ int main(int argc, char** argv) {
     if (sample_after_s > 0) fprintf(stderr, "--sample is Windows-only (ignored)\n");
 #endif
     config_path = launcher_data_dir() / "hangtime_data";
-    // Test runs (--background) neither read nor write the player's settings and skip the launcher.
-    LauncherSettings settings = background ? LauncherSettings{} : launcher_load_settings();
+    // Test runs (--background) neither read nor write the player's settings and skip the launcher,
+    // unless they bring a data folder of their own (--data-dir): then its settings are used and saved.
+    const bool player_settings = !background || data_dir_arg;
+    LauncherSettings settings = player_settings ? launcher_load_settings() : LauncherSettings{};
     SDL_SetMainReady();
     if (background && !focus) SDL_SetHint(SDL_HINT_WINDOW_NO_ACTIVATION_WHEN_SHOWN, "1");   // unfocused test window
     // Gamepads keep working when SDL believes the window is not focused (exclusive fullscreen,
@@ -851,7 +996,7 @@ int main(int argc, char** argv) {
     // in memory unless --pak-dir names a folder, so they never touch a player's saves.
     if (!pak_dir_arg.empty()) hangtime_controller_pak_dir(std::filesystem::u8path(pak_dir_arg));
     else if (!background) hangtime_controller_pak_dir(launcher_data_dir() / "saves");
-    if (!background) {   // player settings (launcher pages); test runs keep the verified defaults
+    if (player_settings) {   // player settings (launcher pages); test runs keep the verified defaults
         bindings.load(settings.extra);
         master_volume = settings.master_volume;
         audio_device_name = settings.audio_device;
@@ -864,6 +1009,7 @@ int main(int argc, char** argv) {
         cheats_configure(settings.cheats);
         if (auto it = settings.extra.find("keyboard_player"); it != settings.extra.end()) keyboard_player = std::clamp(atoi(it->second.c_str()), 1, 4) - 1;
         if (auto it = settings.extra.find("controllers"); it != settings.extra.end()) always_four = it->second == "4";
+        if (auto it = settings.extra.find("skip_intro"); it != settings.extra.end() && it->second == "1") skip_intro = true;
         if (auto it = settings.extra.find("pad_order"); it != settings.extra.end()) set_pad_order(it->second);
         if (auto it = settings.extra.find("graphics_api"); !graphics_api_arg && it != settings.extra.end()) hangtime_video.vulkan = it->second == "vulkan";
     }
@@ -882,12 +1028,12 @@ int main(int argc, char** argv) {
     if (!background && launcher_bigpicture() && window_mode == 0) window_mode = 1;
     if (windowed_flag) window_mode = 0;
     bool fullscreen = window_mode != 0;
-    if (settings.widescreen && !background) hangtime_video.widescreen = true;
-    if (hangtime_video.widescreen) settings.widescreen = true;
+    if (settings.widescreen && player_settings) hangtime_video.widescreen = true;
+    settings.widescreen = hangtime_video.widescreen;   // test runs: the settings show what is in effect
     hangtime_ws_configure(hangtime_video.aspect_ratio);   // ratio of the wide view; on/off below and with F10
     hangtime_ws_set_enabled(hangtime_video.widescreen);
     if (hangtime_video.widescreen) fprintf(stderr, "WIDESCREEN ratio=%.4f\n", hangtime_video.aspect_ratio);
-    if (!background) launcher_save_settings(settings);
+    if (player_settings) launcher_save_settings(settings);
     recomp::set_rom_contents(std::move(rom));
 
     // Real pixels on scaled displays (no blurry DWM upscale); the initial 4:3 window follows the
@@ -920,13 +1066,17 @@ int main(int argc, char** argv) {
     const bool menu_enabled = !background;
     if (menu_enabled) ingame_menu_init(window);
     // Settings edited in the menu, applied while the game is still paused at its input poll.
+    auto recomp_options_on = [&](const LauncherSettings& s) {   // recomp_options= in hangtime.ini (default on)
+        auto it = s.extra.find("recomp_options");
+        return !no_recomp_options && (it == s.extra.end() || it->second != "0");
+    };
     auto apply_menu_settings = [&](const LauncherSettings& n) {
         auto ex = [](const LauncherSettings& s, const char* k) { auto it = s.extra.find(k); return it == s.extra.end() ? std::string() : it->second; };
         const bool ws = n.widescreen != settings.widescreen, wm = n.window_mode != settings.window_mode;
         const bool video = n.resolution != settings.resolution || n.msaa != settings.msaa
                         || ex(n, "upscale2d") != ex(settings, "upscale2d") || ex(n, "three_point") != ex(settings, "three_point");
         settings = n;
-        launcher_save_settings(settings);
+        if (player_settings) launcher_save_settings(settings);
         master_volume = settings.master_volume;
         bindings = InputBindings::defaults(); bindings.load(settings.extra);
         if (const std::string v = ex(settings, "keyboard_player"); !v.empty()) keyboard_player = std::clamp(atoi(v.c_str()), 1, 4) - 1;
@@ -946,6 +1096,8 @@ int main(int argc, char** argv) {
             if (!fullscreen) { int w = 0, h = 0; SDL_GetWindowSize(window, &w, &h); SDL_SetWindowSize(window, (int)(h * (settings.widescreen ? hangtime_video.aspect_ratio : 4.0 / 3.0)), h); }
         }
         if (wm) { window_mode = settings.window_mode; fullscreen = window_mode != 0; apply_fullscreen(); }
+        recomp_options_enable(recomp_options_on(settings), hangtime_video.vulkan);   // only called after the start's call below
+        recomp_options_publish(settings);
     };
     for (int v = 0; v < want_virtual_pads; ++v) {   // tests: virtual pads take players 1..N first
         const int index = SDL_JoystickAttachVirtual(SDL_JOYSTICK_TYPE_GAMECONTROLLER, SDL_CONTROLLER_AXIS_MAX, SDL_CONTROLLER_BUTTON_MAX, 0);
@@ -992,6 +1144,9 @@ int main(int argc, char** argv) {
 #endif
     rdram_base = rdram;
     hangtime_register_functions();
+    // Recomp Options in the game's GAME OPTIONS menu (recomp_options.hpp): on unless turned off.
+    recomp_options_enable(recomp_options_on(settings), hangtime_video.vulkan);
+    recomp_options_publish(settings);
 
     std::thread game_thread([rdram, window_handle] {
         ultramodern::set_native_thread_name("Game Start Thread");
@@ -1020,10 +1175,14 @@ int main(int argc, char** argv) {
                 fullscreen = !fullscreen;
                 if (fullscreen && window_mode == 0) window_mode = 1;
                 apply_fullscreen();
-                settings.window_mode = fullscreen ? window_mode : 0; launcher_save_settings(settings);
+                settings.window_mode = fullscreen ? window_mode : 0;
+                if (player_settings) launcher_save_settings(settings);
+                recomp_options_publish(settings);
             }
             if (e.type == SDL_KEYDOWN && !e.key.repeat && !background && e.key.keysym.sym == SDLK_F10) {   // F10: 16:9 widescreen on/off
-                settings.widescreen = !settings.widescreen; launcher_save_settings(settings);
+                settings.widescreen = !settings.widescreen;
+                if (player_settings) launcher_save_settings(settings);
+                recomp_options_publish(settings);
                 hangtime_ws_toggle_request = true;
                 if (!fullscreen) {   // windowed: the window follows the presentation's ratio
                     int w = 0, h = 0; SDL_GetWindowSize(window, &w, &h);
@@ -1042,6 +1201,11 @@ int main(int argc, char** argv) {
                 else if (r.action == IngameAction::OpenLauncher && launcher_restart({"--launcher"})) quit_requested = true;
                 if (!quit_requested) { ingame_menu_resume(); fprintf(stderr, "MENU resumed\n"); }
             }
+        }
+        if (LauncherSettings edited; recomp_options_take(edited)) {   // the game's RECOMP page closed
+            apply_menu_settings(edited);
+            fprintf(stderr, "OPTIONS settings applied\n");
+            recomp_options_applied();
         }
         drive_host_presses(host_window);
         drive_ram_dumps();

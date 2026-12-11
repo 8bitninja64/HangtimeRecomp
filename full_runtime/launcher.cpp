@@ -67,8 +67,14 @@ static void adopt_portable_data(const fs::path& from, const fs::path& to) {
 // RecompLauncher's data folder (RECOMPLAUNCHER_DATA, {install}/recompdata) when it passes one.
 // Otherwise portable when the executable's folder is writable (settings and log beside it), else the
 // per-user folder: %LOCALAPPDATA%\NBAHangtimeRecomp, or $XDG_CONFIG_HOME (~/.config)/nbahangtime.
+static fs::path data_dir_override;
+void launcher_set_data_dir(const fs::path& dir) { data_dir_override = dir; }
 fs::path launcher_data_dir() {
     static const fs::path dir = [] {
+        if (!data_dir_override.empty()) {   // tests (--data-dir): a folder of their own, nothing moved into it
+            std::error_code ec; fs::create_directories(data_dir_override, ec);
+            return fs::absolute(data_dir_override);
+        }
         if (const char* d = getenv("RECOMPLAUNCHER_DATA"); d && *d) {
             const fs::path data = fs::u8path(d);
             std::error_code ec; fs::create_directories(data, ec);

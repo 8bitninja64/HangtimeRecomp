@@ -83,6 +83,12 @@ for t in shots: assert (P / f'captures/{name}_{t}s.png').exists()
 if wide:   # the rewriter never fell back to the original list; the view clamp ran in live play
     assert 'WIDESCREEN ratio=' in text and not re.search(r'^WIDESCREEN: ', text, re.M), 'widescreen not active or display list overflow'
     if match: assert re.search(r'^WSVIEW .* camx=(?!0 )', text, re.M), 'no live-play widescreen frames'
+    if match:   # edge HUD (widescreen.cpp): the tip-off JUMP panels (39x91 at y 93..183) and the masks on them, nothing else
+        anchored = re.findall(r'^WSANCHOR (sprite|box) x (-?\d+)\.\.(-?\d+) y (-?\d+)\.\.(-?\d+) (left|right) edge$', text, re.M)
+        panels = [a for a in anchored if a[0] == 'sprite']
+        assert {a[5] for a in panels} == {'left', 'right'}, f'JUMP meters not anchored to both screen edges: {anchored}'
+        assert all(int(a[2]) - int(a[1]) == 39 and (a[3], a[4]) == ('93', '183') for a in panels), f'unexpected HUD piece anchored: {panels}'
+        assert all(102 <= int(a[3]) and int(a[4]) <= 183 for a in anchored if a[0] == 'box'), f'unexpected box anchored: {anchored}'
 if full:   # the game's own period counter and scores (read-only observations, FULL_GAME.md)
     state = [(int(v), int(q), int(a), int(b)) for v, q, a, b in re.findall(r'PROGRESS vi=(\d+) .* period=(-?\d+) score=(-?\d+)-(-?\d+)', text)]
     assert len(state) == len(prog), 'PROGRESS lines without period/score (rebuild hangtime.exe)'

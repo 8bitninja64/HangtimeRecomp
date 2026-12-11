@@ -45,6 +45,7 @@ struct Ui {
     std::string rebind_id; int rebind_device = 0;    // 1 keyboard, 2 gamepad
     bool rebind_wait_release = false;
     bool update_focus = false;     // UPDATE page just opened: focus its Install button
+    bool nav_init = false;         // page just opened: keyboard / gamepad start at its first control
     bool restart = false;          // an update was installed: start the new version on exit
     bool ingame = false;           // the in-game pause menu (ingame_menu.cpp), not the launcher
     ImVec2 P(float x, float y) const { return {ox + x * s, oy + y * s}; }
@@ -309,6 +310,15 @@ template <typename F> void panel(Ui& u, F&& body) {
     ImGui::SetNextWindowPos(u.P(140, 310)); ImGui::SetNextWindowSize({u.S(1320), u.S(480)});
     ImGui::PushFont(u.font, u.S(28));
     ImGui::Begin("##page", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
+    // Every page uses this one window, which would keep the previous page's item as the nav
+    // reference: moves then search from where that item was (ABOUT's update row found nothing).
+    // Re-initialise here, before the page's items, so this frame picks its first control.
+    if (u.nav_init) {
+        ImGui::FocusWindow(ImGui::GetCurrentWindow());
+        ImGui::NavInitWindow(ImGui::GetCurrentWindow(), true);
+        ImGui::SetNavCursorVisibleAfterMove();
+        u.nav_init = false;
+    }
     body();
     ImGui::End();
     ImGui::PopFont();
@@ -338,6 +348,11 @@ void page_graphics(Ui& u, LauncherSettings& s) {
         if (combo("Render resolution", &ri, names)) s.resolution = res[ri];
         int mi = s.msaa == 8 ? 3 : s.msaa == 4 ? 2 : s.msaa == 2 ? 1 : 0;
         if (combo("Anti-aliasing", &mi, {"Off", "MSAA 2x", "MSAA 4x", "MSAA 8x"})) s.msaa = mi ? 1 << mi : 0;
+        // GPU cost (PERFORMANCE.md "Render resolution and MSAA"): on an Intel UHD 4K + MSAA 8x took
+        // 24 ms of GPU time per frame (38 fps, the game slows down); 1080p without MSAA 4 ms (60 fps).
+        if ((dm.h > 0 && s.resolution > dm.h) || s.msaa >= 8)
+            ImGui::TextColored(ImColor(GOLD), "  Heavy: integrated graphics can fall below 60 fps here and the game slows down.\n"
+                                              "  Measured on an Intel UHD: 4K + MSAA 8x 38 fps, 1080p 60 fps.");
         // 2D sprites (video_options.hpp upscale2d): stored as upscale2d= in hangtime.ini.
         auto up = s.extra.find("upscale2d");
         int ui = up == s.extra.end() ? 1 : std::clamp(atoi(up->second.c_str()), 0, 2);
@@ -360,6 +375,10 @@ void page_graphics(Ui& u, LauncherSettings& s) {
         if (combo("Graphics API", &api, {"Direct3D 12 (default)", "Vulkan"})) s.extra["graphics_api"] = api ? "vulkan" : "d3d12";
         ImGui::TextColored(ImColor(DIM), "  Try Vulkan if the game crashes or stutters with Direct3D 12 on your PC.");
 #endif
+        // RECOMP in the game's GAME OPTIONS menu (recomp_options.hpp; recomp_options= in hangtime.ini).
+        bool ro = !(s.extra.count("recomp_options") && s.extra["recomp_options"] == "0");
+        if (ImGui::Checkbox("RECOMP in the game's GAME OPTIONS menu", &ro)) s.extra["recomp_options"] = ro ? "1" : "0";
+        ImGui::TextColored(ImColor(DIM), "  These settings and the cheats, shown with the game's own menus (title screen, OPTIONS).");
         ImGui::BeginDisabled();
         bool vs = true; ImGui::Checkbox("VSync (RT64 presents synced)", &vs);
         ImGui::EndDisabled();
@@ -404,6 +423,9 @@ void page_controls(Ui& u, LauncherSettings& s) {
         int vs = s.extra.count("pad_order") && s.extra["pad_order"] == "1324" ? 1 : 0;   // port = player; 1-2 vs 3-4
         if (combo("Second gamepad", &vs, {"Player 2 (teammates)", "Player 3 (opponents, head-to-head)"})) s.extra["pad_order"] = vs ? "1324" : "1234";
         ImGui::PopItemWidth();
+        // Skip intro (main.cpp skip_intro_buttons / hangtime_skip_intro_screen): start on the title menu.
+        bool si = s.extra.count("skip_intro") && s.extra["skip_intro"] == "1";
+        if (ImGui::Checkbox("Skip intro: start on the title screen", &si)) s.extra["skip_intro"] = si ? "1" : "0";
         std::string list;
         for (int i = 0, n = 0; i < SDL_NumJoysticks(); ++i)
             if (SDL_IsGameController(i)) { const char* nm = SDL_GameControllerNameForIndex(i); list += (n ? ",  " : "") + std::string("P") + std::to_string(++n) + " " + (nm ? nm : "gamepad"); }
@@ -509,8 +531,34 @@ void page_about(Ui& u, LauncherSettings& s) {
             s.extra["update_check"] = autocheck ? "1" : "0";
             if (autocheck) update_check_start(update_repo_of(s));
         }
-        ImGui::SameLine(); if (ImGui::Button("Check now")) update_check_start(update_repo_of(s));
-        ImGui::TextColored(ImColor(DIM), "Asks github.com/%s for its latest release (no personal data); an update installs only when you choose it.", update_repo_of(s).c_str());
+        ImGui::SameLine();
+        const UpdateStatus st = update_check_status();
+        ImGui::BeginDisabled(st.state == UpdateStatus::Checking);
+        if (ImGui::Button("Check now")) update_check_start(update_repo_of(s));
+        ImGui::EndDisabled();
+        // The result of the check (the launcher's main page shows it on its update tile; the
+        // in-game menu has no other place for it).
+        std::string why;
+        const bool installable = st.state == UpdateStatus::Available && update_can_install(st, why);
+        switch (st.state) {
+            case UpdateStatus::Checking: ImGui::TextColored(ImColor(GOLD), "Asking GitHub for the latest release..."); break;
+            case UpdateStatus::UpToDate: ImGui::TextColored(ImColor(rgba(150, 255, 170)), "Up to date: v%s is the latest release.", HANGTIME_VERSION); break;
+            case UpdateStatus::NoReleases: ImGui::TextColored(ImColor(DIM), "No published release found."); break;
+            case UpdateStatus::Failed: ImGui::TextColored(ImColor(rgba(240, 110, 90)), "Could not check: %s", st.error.c_str()); break;
+            case UpdateStatus::Available:
+                ImGui::TextColored(ImColor(rgba(150, 255, 170)), "Update available: %s (you have v%s).", st.latest.c_str(), HANGTIME_VERSION);
+                ImGui::SameLine();
+                if (u.ingame && installable) ImGui::TextColored(ImColor(DIM), "Install it from the launcher (RESUME: Open the launcher).");
+                else if (ImGui::Button(installable ? "Install update" : "Download page on GitHub")) {
+                    if (u.ingame) SDL_OpenURL(st.page.c_str());
+                    else update_activate(u, s);   // the UPDATE page, or the release page when it cannot install here
+                }
+                break;
+            default: break;
+        }
+        ImGui::PushStyleColor(ImGuiCol_Text, ImColor(DIM).Value);
+        ImGui::TextWrapped("Asks github.com/%s for its latest release (no personal data); an update installs only when you choose it.", update_repo_of(s).c_str());
+        ImGui::PopStyleColor();
         }
         ImGui::TextColored(ImColor(DIM), "%s",   // no build timestamp: builds are reproducible
 #ifdef _WIN32
@@ -596,6 +644,7 @@ void open_page(Ui& u, LauncherSettings& s, int which) {
     u.page = map[which];
     if (u.page == FILES) verify_rom(u, s);
     ImGui::SetWindowFocus(nullptr);
+    u.nav_init = true;
 }
 }
 
@@ -900,6 +949,7 @@ IngameAction launcher_ingame_frame(float ww, float wh, LauncherSettings& s) {
         x += w + 12;
     }
     text(u, 22, 1490, 252, DIM, "LB / RB  or  PgUp / PgDn: sections", 1.0f);
+    if (g_focus_first && g_section != S_RESUME) { u.nav_init = true; g_focus_first = false; }   // RESUME: focus_here_once
     switch (g_section) {
         case S_RESUME: page_resume(u, action); break;
         case S_GRAPHICS: page_graphics(u, s); break;
@@ -907,10 +957,6 @@ IngameAction launcher_ingame_frame(float ww, float wh, LauncherSettings& s) {
         case S_AUDIO: page_audio(u, s); break;
         case S_CHEATS: page_cheats(u, s); break;
         case S_ABOUT: page_about(u, s); break;
-    }
-    if (g_focus_first && g_section != S_RESUME) {   // other sections: nav starts in the page window
-        ImGui::SetWindowFocus("##page");
-        g_focus_first = false;
     }
     hints(u, "SELECT", "RESUME");
     return action;
