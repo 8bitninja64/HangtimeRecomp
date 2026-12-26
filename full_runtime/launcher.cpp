@@ -2,6 +2,7 @@
 // Portable (Windows / Linux): own SHA-256, per-OS executable and data paths, nativefiledialog-
 // extended (RT64's copy) for the picker.
 #include "launcher.hpp"
+#include "launcher_link.hpp"
 #include "branding.hpp"
 #include <array>
 #include <cstdio>
@@ -216,9 +217,10 @@ std::optional<fs::path> launcher_pick_rom() {
 // to hangtime.log in the data folder; --console attaches to the launching terminal instead.
 // Linux: stderr stays a terminal, file or pipe the caller gave it; otherwise the same hangtime.log.
 // Started by RecompLauncher: always hangtime.log in its data folder, whatever it did with stderr
-// (its crash reports attach the newest .log from there, recomplauncher.json "folders.logs").
+// (its crash reports attach the newest .log from there, recomplauncher.json "folders.logs"). The
+// same under Recomp Hub, whose problem reports attach hangtime.log (recomp-hub.toml [diagnostics]).
 static void setup_log(bool console) {
-    const bool keep_caller_stderr = !launcher_managed();
+    const bool keep_caller_stderr = !launcher_managed() && !launcher_hub();
 #ifdef _WIN32
     if (console && AttachConsole(ATTACH_PARENT_PROCESS)) { freopen("CONOUT$", "w", stderr); freopen("CONOUT$", "w", stdout); return; }
     const HANDLE h = GetStdHandle(STD_ERROR_HANDLE);

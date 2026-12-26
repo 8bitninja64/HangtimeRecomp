@@ -28,6 +28,9 @@ std::filesystem::path launcher_data_dir();   // RECOMPLAUNCHER_DATA when set (re
 void launcher_set_data_dir(const std::filesystem::path& dir);   // tests (--data-dir), before the first launcher_data_dir()
 bool launcher_managed();      // started by RecompLauncher (RECOMPLAUNCHER=1): it installs updates
 bool launcher_bigpicture();   // ... from its Big Picture (controller) view: start full screen
+// The launcher that installs this game's updates, so the built-in updater stays off: "RecompLauncher"
+// (launcher_managed) or "the launcher" (Recomp Hub, launcher_link.hpp); nullptr when there is none.
+const char* launcher_updater();
 LauncherSettings launcher_load_settings();
 void launcher_save_settings(const LauncherSettings& s);
 std::string launcher_sha256_hex(const std::vector<uint8_t>& data);

@@ -36,12 +36,12 @@ UpdateInstallStatus& install_status = *new UpdateInstallStatus;
 
 #ifdef _WIN32
 constexpr const char* EXE = ".exe";
-constexpr const char* PACKAGE_PREFIX = "HangtimeRecomp-win64-";
+constexpr const char* PACKAGE_PREFIX = "HangtimeRecomp-win64-";   // + version; also "HangtimeRecomp-win64.zip" (Recomp Hub)
 constexpr const char* PACKAGE_SUFFIX = ".zip";
 constexpr const char* MODULE = "hangtime_game.dll";
 #else
 constexpr const char* EXE = "";
-constexpr const char* PACKAGE_PREFIX = "HangtimeRecomp-linux-x86_64-";
+constexpr const char* PACKAGE_PREFIX = "HangtimeRecomp-linux-x86_64-";   // + version; also the fixed name
 constexpr const char* PACKAGE_SUFFIX = ".tar.gz";
 constexpr const char* MODULE = "hangtime_game.so";
 #endif
@@ -264,7 +264,10 @@ UpdateStatus update_check_now(const std::string& repo) {
             if (!a.is_object()) continue;
             const std::string name = str(a, "name"), url = str(a, "browser_download_url");
             if (name == "SHA256SUMS.txt") { r.sums_url = url; continue; }
-            if (!r.asset.name.empty() || name.rfind(PACKAGE_PREFIX, 0) != 0 || !ends_with(name, PACKAGE_SUFFIX) || name.find("PERSONAL") != std::string::npos) continue;
+            // HangtimeRecomp-win64-0.1.4.zip, or the same package under the fixed name Recomp Hub asks for
+            // (recomp-hub.toml [updates.assets]: the prefix without its "-", then the suffix).
+            const std::string fixed = std::string(PACKAGE_PREFIX, strlen(PACKAGE_PREFIX) - 1) + PACKAGE_SUFFIX;
+            if (!r.asset.name.empty() || (name != fixed && name.rfind(PACKAGE_PREFIX, 0) != 0) || !ends_with(name, PACKAGE_SUFFIX) || name.find("PERSONAL") != std::string::npos) continue;
             r.asset.name = name; r.asset.url = url;
             r.asset.size = a.contains("size") && a["size"].is_number_unsigned() ? a["size"].get<uint64_t>() : 0;
             const std::string digest = str(a, "digest");   // "sha256:<hex>"
@@ -275,7 +278,7 @@ UpdateStatus update_check_now(const std::string& repo) {
 }
 
 void update_check_start(const std::string& repo) {
-    if (launcher_managed()) return;   // RecompLauncher installs every release (recomplauncher.json)
+    if (launcher_updater()) return;   // RecompLauncher / Recomp Hub install every release (recomplauncher.json, recomp-hub.toml)
     {
         std::lock_guard<std::mutex> lock(status_mutex);
         if (status.state == UpdateStatus::Checking) return;
@@ -295,7 +298,7 @@ UpdateStatus update_check_status() {
 }
 
 bool update_can_install(const UpdateStatus& release, std::string& why) {
-    if (launcher_managed()) { why = "RecompLauncher installs updates"; return false; }
+    if (const char* l = launcher_updater()) { why = std::string(l) + " installs updates"; return false; }
     if (release.state != UpdateStatus::Available) { why = "no newer release"; return false; }
     if (release.asset.name.empty()) { why = "the release has no package for this system"; return false; }
     if (launcher_data_dir() != launcher_exe_dir()) { why = "the program folder is not writable"; return false; }
@@ -414,7 +417,7 @@ UpdateInstallStatus update_install_now(const std::string& repo, const UpdateStat
 }
 
 void update_install_start(const std::string& repo, const UpdateStatus& release) {
-    if (launcher_managed()) return;
+    if (launcher_updater()) return;
     {
         std::lock_guard<std::mutex> lock(status_mutex);
         const auto s = install_status.state;

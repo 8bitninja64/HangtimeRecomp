@@ -3,6 +3,7 @@
 // the same on Windows and Linux. All artwork is drawn procedurally: no game or NBA assets ship.
 // Navigation: mouse, keyboard (arrows / Enter / Esc) and gamepad (D-pad or stick / A / B).
 #include "launcher_ui.hpp"
+#include "launcher_link.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -236,7 +237,7 @@ void draw_update_tile(Ui& u, const LauncherSettings& s, bool selected, float tim
         case UpdateStatus::NoReleases: sub = "No published release found"; break;
         case UpdateStatus::Failed: sub = "Could not check: " + st.error; break;
         case UpdateStatus::Checking: sub = "Asking GitHub for the latest release"; break;
-        default: sub = launcher_managed() ? "RecompLauncher installs updates" : update_auto(s) ? "" : "Automatic check is off (ABOUT)"; break;
+        default: sub = launcher_updater() ? std::string(launcher_updater()) + " installs updates" : update_auto(s) ? "" : "Automatic check is off (ABOUT)"; if (!sub.empty()) sub[0] = (char)toupper((unsigned char)sub[0]); break;
     }
     if (sub.size() > 42) sub = sub.substr(0, 41) + "...";
     text(u, 20, t.x + 98, t.y + 54, DIM, sub.c_str());
@@ -525,6 +526,8 @@ void page_about(Ui& u, LauncherSettings& s) {
         ImGui::Text("%s  v%s", HANGTIME_PRODUCT_NAME, HANGTIME_VERSION);
         if (launcher_managed())   // recomplauncher.json: the launcher installs every release
             ImGui::TextColored(ImColor(DIM), "Started from RecompLauncher: it installs updates, so this program does not check for them.");
+        else if (launcher_hub())   // recomp-hub.toml [updates]: Recomp Hub installs every release
+            ImGui::TextColored(ImColor(DIM), "Started from the launcher (Recomp Hub): it installs updates, so this program does not check for them.");
         else {
         bool autocheck = update_auto(s);
         if (ImGui::Checkbox("Check for updates when the launcher opens", &autocheck)) {
@@ -895,7 +898,7 @@ void page_resume(Ui& u, IngameAction& action) {
         if (ImGui::Button("Resume game", size)) action = IngameAction::Resume;
         focus_here_once();
         if (ImGui::Button("Open the launcher", size)) ImGui::OpenPopup("##launcher");
-        ImGui::SameLine(); ImGui::TextColored(ImColor(DIM), "Ends this game; PLAY in the launcher starts a new one.");
+        ImGui::SameLine(); ImGui::TextColored(ImColor(DIM), "Ends this game; Play in the launcher starts a new one.");
         if (ImGui::Button("Quit game", size)) ImGui::OpenPopup("##quit");
         ImGui::SameLine(); ImGui::TextColored(ImColor(DIM), "Records and options are saved by the game as it goes.");
         auto confirm = [&](const char* id, const char* question, const char* yes, IngameAction act) {

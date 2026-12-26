@@ -39,6 +39,7 @@
 #include "recomp.h"
 #include "lightweightsemaphore.h"
 #include "launcher.hpp"
+#include "launcher_link.hpp"
 #include "update_check.hpp"
 #include "branding.hpp"
 #include "launcher_ui.hpp"
@@ -622,6 +623,7 @@ static int prepare_game(const std::string& rom_arg) {
     }
     const ModuleBuildPaths paths = module_build_paths();
     std::string error;
+    if (module_drop_if_other_kit(paths)) say("progress 0.02 This version builds the game differently: building it again");   // e.g. after an update by Recomp Hub
     if (hangtime_game_load(error)) { module_mark_ready(paths); say("progress 1 Already built"); return 0; }
     if (!module_build_available(paths)) {
         say(flat(error));
@@ -822,6 +824,10 @@ int main(int argc, char** argv) {
             fflush(stdout);
             return 0;
         }
+    // No arguments and a Recomp Hub beside the program: it opens instead (launcher_link.hpp). The files the
+    // last update replaced are removed first, as every other start does (update_check.hpp).
+    if (argc == 1) update_cleanup();
+    if (launcher_open_instead(argc)) return 0;
     for (int i = 1; i < argc; ++i) {
         if (!strcmp(argv[i], "--no-controller")) controller_connected = false;
         else if (!strcmp(argv[i], "--sample") && i + 1 < argc) sample_after_s = atoi(argv[++i]);
@@ -913,10 +919,12 @@ int main(int argc, char** argv) {
         }
         else rom_path = argv[i];
     }
-    // Started by RecompLauncher with the player's ROM (recomplauncher.json "start"): its game page
-    // already holds the settings, so Play goes straight into the game (--launcher still opens ours).
-    if (launcher_managed() && !rom_path.empty() && !force_launcher) no_launcher = true;
+    // Started by RecompLauncher (recomplauncher.json "start") or Recomp Hub (recomp-hub.toml) with the
+    // player's ROM: its game page already holds the settings, so Play goes straight into the game
+    // (--launcher still opens ours).
+    if ((launcher_managed() || launcher_hub()) && !rom_path.empty() && !force_launcher) no_launcher = true;
     launcher_setup_log(console);
+    if (launcher_hub()) fprintf(stderr, "RECOMP_HUB %s started this run\n", getenv("RECOMP_HUB") ? getenv("RECOMP_HUB") : "?");
     if (launcher_managed()) fprintf(stderr, "RECOMPLAUNCHER %s mode=%s data=%s\n", getenv("RECOMPLAUNCHER_VERSION") ? getenv("RECOMPLAUNCHER_VERSION") : "?",
                                     launcher_bigpicture() ? "bigpicture" : "desktop", launcher_utf8(launcher_data_dir()).c_str());
 #ifdef _WIN32
@@ -970,6 +978,7 @@ int main(int argc, char** argv) {
     {   // The recompiled game (game_module.hpp): never shipped; on first run it is built here from
         // the player's ROM (module_builder.hpp) when the package's setup kit is present.
         std::string error;
+        module_drop_if_other_kit(module_build_paths());   // a module from another build kit is built again (module_builder.hpp)
         if (!hangtime_game_load(error)) {
             const ModuleBuildPaths paths = module_build_paths();
             if (!module_build_available(paths)) { message_box(error.c_str()); return 1; }
@@ -1198,7 +1207,7 @@ int main(int argc, char** argv) {
                 apply_menu_settings(r.settings);
                 fprintf(stderr, "MENU settings applied\n");
                 if (r.action == IngameAction::Quit) quit_requested = true;
-                else if (r.action == IngameAction::OpenLauncher && launcher_restart({"--launcher"})) quit_requested = true;
+                else if (r.action == IngameAction::OpenLauncher && launcher_open()) quit_requested = true;   // Recomp Hub, else ours
                 if (!quit_requested) { ingame_menu_resume(); fprintf(stderr, "MENU resumed\n"); }
             }
         }

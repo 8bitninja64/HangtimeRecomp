@@ -36,8 +36,11 @@ first start.
 
 1. Download the latest [release](https://github.com/8bitninja64/HangtimeRecomp/releases/latest):
    `HangtimeRecomp-win64-*.zip` (Windows) or `HangtimeRecomp-linux-x86_64-*.tar.gz` (Linux / Steam Deck).
-2. Unzip it anywhere and run `hangtime.exe` (Windows) or `./hangtime` (Linux).
-3. Pick your ROM. The first start builds the game from it (a minute or two, once).
+2. Unzip it anywhere and run `launcher.exe` (Windows) or `./launcher` (Linux): the NBA Hangtime
+   Launcher, built on [Recomp Hub](https://github.com/8bitninja64/recomp-hub). `hangtime.exe` opens
+   it too.
+3. Follow its setup: pick your ROM and it builds the game from it (a minute or two, once), then
+   choose a controller and a graphics preset, and Play. `hangtime.exe ROM` starts the game directly.
 
 Your settings (`hangtime.ini`) and saves (`saves/`) live next to the program.
 

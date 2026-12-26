@@ -19,7 +19,13 @@ import hangtime_paths
 
 def roots():
     return {'vendor': P / 'vendor' / 'N64ModernRuntime', 'rt64': hangtime_paths.rt64_dir(),
-            'n64recomp': hangtime_paths.n64recomp_dir(), 'native': P}
+            'n64recomp': hangtime_paths.n64recomp_dir(), 'native': P, 'recomphub': recomp_hub_dir()}
+
+def recomp_hub_dir():
+    """The Recomp Hub release tools/fetch_recomp_hub.py unpacked (either platform: the same LICENSE)."""
+    base = P / 'build' / 'recomp-hub'
+    found = sorted(base.glob('*/LICENSE')) if base.exists() else []
+    return found[-1].parent if found else base / 'not-fetched'
 
 C = 'src/contrib'
 # (name, version, spdx, copyright, products, (root, license path) or None, note)
@@ -74,6 +80,8 @@ COMPONENTS = [
      'Community controller mappings, loaded at startup (main.cpp); source and commit in third_party/SDL_GameControllerDB/SOURCE.txt.'),
     ('Roboto Medium font', '2.001152', 'Apache-2.0', 'Copyright 2011 Google Inc.', 'package (assets/)',
      ('rt64', f'{C}/plume/contrib/Vulkan-Headers/LICENSES/Apache-2.0.txt'), 'Apache-2.0 text (same license); "Roboto" is a trademark of Google.'),
+    ('Recomp Hub (the launcher)', '0.2.0', 'GPL-3.0-or-later', 'Recomp Hub contributors', 'package (launcher[.exe])',
+     ('recomphub', 'LICENSE'), 'Unmodified release binary (github.com/8bitninja64/recomp-hub, SHA-256 pinned in tools/fetch_recomp_hub.py); its own notices ship as THIRD_PARTY_NOTICES.txt, its license also as LICENSE-launcher.txt.'),
     ('N64Recomp, RSPRecomp', 'ffb39cd', 'MIT', 'Copyright (c) 2024 Wiseguy', 'package (tools/), source (setup/sdk recomp.h)', ('n64recomp', 'LICENSE'), ''),
     ('fmt', '12.1.0', 'MIT', 'Copyright (c) 2012-present Victor Zverovich and {fmt} contributors', 'package (in tools/)', ('n64recomp', 'lib/fmt/LICENSE'), ''),
     ('rabbitizer', '1.7.10', 'MIT', 'Copyright (c) 2022 Decompollaborate', 'package (in tools/)', ('n64recomp', 'lib/rabbitizer/LICENSE'), ''),

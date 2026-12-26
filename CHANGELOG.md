@@ -3,6 +3,24 @@
 All notable changes are listed here. Versions follow `MAJOR.MINOR.PATCH`; 0.x releases are
 work in progress.
 
+## [0.1.4] - 2026-12-27
+
+### Added
+- A new launcher: every download now includes the NBA Hangtime Launcher (`launcher.exe`, `./launcher`
+  on Linux), built on [Recomp Hub](https://github.com/8bitninja64/recomp-hub) (GPL-3.0-or-later,
+  shipped unmodified). It sets the game up from your ROM step by step, offers graphics presets
+  (Original, Standard, Performance, Quality), all settings and cheats, a safe mode, logs for bug
+  reports, and installs updates. `hangtime.exe` without a ROM opens it, and "Open the launcher" in
+  the in-game menu returns to it. `hangtime.exe ROM` still starts the game directly.
+- Recomp Hub support for players who already use it: `recomp-hub.toml` beside the program describes
+  the game, its settings and its updates.
+
+### Changed
+- After an update that changes how the game files are built, they are built again automatically
+  on the next start (no stale game module).
+- Release downloads are also published under fixed names (`HangtimeRecomp-win64.zip`,
+  `HangtimeRecomp-linux-x86_64.tar.gz`), which the launcher's updater looks for.
+
 ## [0.1.3] - 2026-12-11
 
 ### Added

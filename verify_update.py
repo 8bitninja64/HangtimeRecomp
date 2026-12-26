@@ -55,6 +55,7 @@ def serve(digest):
 def install():
     d = WORK / 'install'
     shutil.rmtree(d, ignore_errors=True)
+    assert not d.exists(), f'{d} could not be removed (a program from it still running?)'
     with zipfile.ZipFile(OLD) as z: z.extractall(d)
     root = next(p for p in d.iterdir() if (p / 'hangtime.exe').exists())
     (root / 'hangtime.ini').write_text(INI.format(rom=ROM), encoding='ascii')
@@ -80,6 +81,10 @@ def pids():
 
 def kill_all():
     subprocess.run(['taskkill', '/F', '/IM', 'hangtime.exe'], capture_output=True)
+    # and whatever runs from the work folder: hangtime.exe with no arguments opens the bundled launcher.exe
+    # (Recomp Hub); matched by path, so launchers of other games keep running
+    subprocess.run(['powershell', '-NoProfile', '-Command', f"Get-Process | Where-Object {{ $_.Path -like '{WORK}\\*' }} | Stop-Process -Force"],
+                   capture_output=True)
     time.sleep(1)
 
 

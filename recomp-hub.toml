@@ -1,0 +1,453 @@
+# Recomp Hub manifest for HangtimeRecomp (https://github.com/8bitninja64/HangtimeRecomp).
+#
+# package_release.py puts this file next to hangtime(.exe); Recomp Hub reads it there
+# (docs: its MANIFEST.md, schema 1). It describes only what the game already does, so hangtime
+# still starts on its own:
+#   - hangtime --prepare <ROM>         checks the ROM and builds the game module from it once
+#                                      ("progress <0..1> <text>", "wrong-input game <why>"; main.cpp)
+#   - hangtime_game.ready              written last by a finished build (module_builder.cpp)
+#   - hangtime <ROM>                   plays. Started by Recomp Hub (RECOMP_HUB_RETURN set) it skips
+#                                      its own launcher and its own updater (launcher.cpp
+#                                      launcher_hub); F1 > RESUME > Open the launcher writes the file
+#                                      RECOMP_HUB_RETURN names and quits (launcher_link.cpp)
+#   - hangtime --version               "hangtime runtime X.Y.Z (game module API N)"
+#   - hangtime.ini                     flat key=value settings, the same keys and values as the
+#                                      game's own launcher, F1 menu and RECOMP page in GAME OPTIONS
+#                                      (launcher.cpp, recomp_options.cpp; recomplauncher.json)
+# Data: the game keeps its settings, saves, log and built module beside the program when that folder
+# is writable (launcher.cpp launcher_data_dir), as it is in an unpacked package or a folder Recomp
+# Hub installed. {data} is not used: everything is named from {game_dir}. RECOMPLAUNCHER_DATA is
+# not set, so playing through Recomp Hub and starting hangtime directly share everything.
+# Keep this file working with older releases where possible: an update installed by Recomp Hub
+# does not replace it.
+
+schema = 1
+
+[game]
+id = "nba-hangtime"
+name = "NBA Hangtime"
+platform = "Nintendo 64"
+developer = "HangtimeRecomp contributors"
+description = "Native PC port of NBA Hangtime by static recompilation. Bring your own ROM: no game data is included or downloaded."
+
+[launch]
+args = ["{input:game}"]
+supports_direct_launch = true
+
+[launch.windows]
+program = ["hangtime.exe"]
+
+[launch.linux]
+program = ["hangtime"]
+
+[paths]
+config = "{game_dir}/hangtime.ini"
+config_style = "flat"
+saves = "{game_dir}/saves"
+
+[[inputs]]
+id = "game"
+label = "Your NBA Hangtime ROM for the N64, USA release (NXGE)"
+help = "Choose the ROM file (.z64, .n64 or .v64). The first setup builds the game from it on your PC, once. Nothing of the game is downloaded."
+kinds = ["file"]
+extensions = ["z64", "n64", "v64"]
+
+# The .z64 dump the game checks for (launcher.cpp HANGTIME_ROM_SHA256). .n64 / .v64 byte orders of
+# the same ROM have other checksums; the game converts them and checks the result itself.
+[[inputs.known]]
+name = "USA (.z64)"
+size = 12582912
+crc32 = "714cf532"
+sha256 = "6e1304d5bf8922a652f4063f9d26120ac8c3e9af2a5f8a4f4bc733cf003edf83"
+
+[install]
+folder = "NBA Hangtime"
+
+[prepare]
+label = "Getting the game ready from your ROM (once, a few minutes)"
+progress = "lines"
+
+# Runs again after every update (the program is part of the stamp): it keeps a module the new
+# runtime accepts that was built by the same build kit, and builds a new one otherwise.
+[[prepare.steps]]
+id = "code"
+label = "Building the game from your ROM"
+args = ["--prepare", "{input:game}"]
+done = ["{game_dir}/hangtime_game.ready"]
+stamp = ["{input:game}"]
+
+# As the game's own menus: square boxes, capitals, a yellow plate behind the chosen entry, purple
+# and blue backgrounds.
+[theme]
+primary = "#2A1458"
+accent = "#F2D200"
+background = "#0C0718"
+corners = "square"
+selection = "plate"
+capitals = true
+
+[features]
+first_time_setup = true
+updates = true
+graphics_presets = true
+diagnostics = true
+
+# Releases carry each package under a fixed name for this (PUBLIC_RELEASE.md) as well as the
+# versioned one older releases' built-in updater looks for.
+[updates]
+provider = "github"
+repository = "8bitninja64/HangtimeRecomp"
+channels = ["stable"]
+# Made by the game or the player, never part of a release (update_check.cpp keep_installed, and the
+# module the first setup built).
+preserve = ["hangtime.ini", "saves", "hangtime.log", "hangtime.prev.log", "game_build", "hangtime_data", "hangtime_game.dll", "hangtime_game.so", "hangtime_game.ready", "gamecontrollerdb_user.txt", ".update"]
+version_args = ["--version"]
+
+[updates.assets]
+windows = ["HangtimeRecomp-win64.zip"]
+linux = ["HangtimeRecomp-linux-x86_64.tar.gz"]
+
+# One run with the game exactly as on the N64: every cheat off and GAME OPTIONS without the RECOMP
+# entry. The player's choices are put back afterwards.
+[safe_mode]
+description = "Starts the game once with every cheat off and the game's GAME OPTIONS exactly as on the N64. Your settings are put back afterwards."
+config = { "recomp_options" = "0", "cheat.unlimited_turbo" = "0", "cheat.hyper_speed" = "0", "cheat.max_power" = "0", "cheat.max_steal" = "0", "cheat.no_pushing" = "0", "cheat.legal_goaltending" = "0", "cheat.stealth_turbo" = "0", "cheat.baby_mode" = "0", "cheat.big_head" = "0", "cheat.huge_head" = "0", "cheat.no_music" = "0", "cheat.aba_ball" = "0", "cheat.rooftop" = "0", "cheat.no_drift" = "0", "cheat.no_tag_arrow" = "0", "cheat.no_cpu_assist" = "0", "cheat.shot_percentage" = "0", "cheat.always_on_fire" = "0" }
+
+[diagnostics]
+issues_url = "https://github.com/8bitninja64/HangtimeRecomp/issues"
+# The game's log, and the first setup's build log. Neither holds secrets beyond the paths and
+# names Recomp Hub hides itself, so there are no `redact` patterns.
+logs = ["{game_dir}/hangtime.log", "{game_dir}/hangtime.prev.log", "{game_dir}/game_build/build.log"]
+
+# Presets set only keys the game reads at start (main.cpp, rt64_context.cpp).
+[graphics]
+format = "ini"
+
+[[graphics.presets]]
+id = "original"
+label = "Original"
+description = "As on the N64: a 4:3 picture, sprites at their original resolution and the N64's 3-point texture filtering."
+set = { "widescreen" = "0", "resolution" = "0", "msaa" = "0", "upscale2d" = "0", "three_point" = "1" }
+
+[[graphics.presets]]
+id = "standard"
+label = "Standard"
+description = "The game's defaults: true 16:9 during play, scaled sprites upscaled, drawn at your window's size."
+set = { "widescreen" = "1", "resolution" = "0", "msaa" = "0", "upscale2d" = "1", "three_point" = "1" }
+
+[[graphics.presets]]
+id = "performance"
+label = "Performance"
+description = "Draws at 720p whatever the window size, for integrated graphics and handheld PCs."
+set = { "widescreen" = "1", "resolution" = "720", "msaa" = "0", "upscale2d" = "1", "three_point" = "1" }
+
+[[graphics.presets]]
+id = "quality"
+label = "Quality"
+description = "4x anti-aliasing at your window's size. Needs a dedicated graphics card."
+set = { "widescreen" = "1", "resolution" = "0", "msaa" = "4", "upscale2d" = "1", "three_point" = "1" }
+
+# Recomp Options: the same hangtime.ini keys and values as the game's own launcher and F1 menu
+# (launcher_ui.cpp) and recomplauncher.json. Defaults are what the game uses when a key is missing
+# (launcher.hpp LauncherSettings). The game writes cheats only while on ("cheat.<id>=1"), so a cheat
+# that is off shows as "Off (default)".
+[options]
+format = "ini"
+reset = true
+
+[[options.categories]]
+id = "display"
+label = "Display"
+help = "The game's F1 menu changes the same settings."
+
+[[options.categories.rows]]
+id = "window"
+label = "Window"
+help = "F11 or Alt+Enter switches while you play."
+default = "windowed"
+choices = [
+  { id = "windowed", label = "Windowed", set = { "window_mode" = "0" } },
+  { id = "borderless", label = "Borderless fullscreen", set = { "window_mode" = "1" } },
+  { id = "exclusive", label = "Exclusive fullscreen", set = { "window_mode" = "2" } },
+]
+
+[[options.categories.rows]]
+id = "widescreen"
+label = "Aspect ratio"
+help = "16:9 shows more of the court at the sides during play; menus and stats screens stay 4:3. F10 switches while you play."
+default = "16_9"
+choices = [
+  { id = "16_9", label = "True 16:9 widescreen", set = { "widescreen" = "1" } },
+  { id = "4_3", label = "Original 4:3", set = { "widescreen" = "0" } },
+]
+
+[[options.categories.rows]]
+id = "resolution"
+label = "Render resolution"
+help = "Automatic draws at your window's or screen's size. A fixed height above your screen's is supersampled (sharper, slower)."
+default = "auto"
+choices = [
+  { id = "auto", label = "Automatic", set = { "resolution" = "0" } },
+  { id = "720p", label = "720p", set = { "resolution" = "720" } },
+  { id = "1080p", label = "1080p", set = { "resolution" = "1080" } },
+  { id = "1440p", label = "1440p", set = { "resolution" = "1440" } },
+  { id = "2160p", label = "2160p (4K)", set = { "resolution" = "2160" } },
+]
+
+[[options.categories]]
+id = "graphics"
+label = "Graphics"
+
+[[options.categories.rows]]
+id = "msaa"
+label = "Anti-aliasing"
+help = "Smooths jagged edges (MSAA)."
+default = "off"
+choices = [
+  { id = "off", label = "Off", set = { "msaa" = "0" } },
+  { id = "2x", label = "2x", set = { "msaa" = "2" } },
+  { id = "4x", label = "4x", set = { "msaa" = "4" } },
+  { id = "8x", label = "8x", set = { "msaa" = "8" } },
+]
+
+[[options.categories.rows]]
+id = "sprites"
+label = "2D sprites"
+help = "The players and other sprites. Original resolution is the N64's look."
+default = "scaled"
+choices = [
+  { id = "scaled", label = "Upscale scaled sprites", set = { "upscale2d" = "1" } },
+  { id = "original", label = "Original resolution", set = { "upscale2d" = "0" } },
+  { id = "all", label = "Upscale all", set = { "upscale2d" = "2" } },
+]
+
+[[options.categories.rows]]
+id = "filtering"
+label = "Texture filtering"
+default = "three_point"
+choices = [
+  { id = "three_point", label = "N64 3-point (original)", set = { "three_point" = "1" } },
+  { id = "bilinear", label = "Standard bilinear", set = { "three_point" = "0" } },
+]
+
+[[options.categories.rows]]
+id = "graphics_api"
+label = "Graphics API"
+help = "Windows only (Linux always uses Vulkan). Try Vulkan if the game crashes or stutters with Direct3D 12 on your PC."
+default = "d3d12"
+choices = [
+  { id = "d3d12", label = "Direct3D 12", set = { "graphics_api" = "d3d12" } },
+  { id = "vulkan", label = "Vulkan", set = { "graphics_api" = "vulkan" } },
+]
+
+[[options.categories]]
+id = "sound"
+label = "Sound"
+
+[[options.categories.rows]]
+id = "volume"
+label = "Master volume"
+help = "Music and effects volumes are in the game's own GAME OPTIONS menu."
+kind = "slider"
+key = "master_volume"
+min = 0
+max = 100
+step = 5
+default = "100"
+
+[[options.categories]]
+id = "controls"
+label = "Controls"
+help = "Keys and gamepad buttons are changed in the game's own launcher or its F1 menu."
+
+[[options.categories.rows]]
+id = "keyboard_player"
+label = "Keyboard plays as"
+help = "Gamepads take players 1 to 4 in the order they connect."
+default = "1"
+choices = [
+  { id = "1", label = "Player 1", set = { "keyboard_player" = "1" } },
+  { id = "2", label = "Player 2", set = { "keyboard_player" = "2" } },
+  { id = "3", label = "Player 3", set = { "keyboard_player" = "3" } },
+  { id = "4", label = "Player 4", set = { "keyboard_player" = "4" } },
+]
+
+[[options.categories.rows]]
+id = "second_pad"
+label = "Second gamepad"
+help = "Teammates share a side; head-to-head puts the second player on the other team."
+default = "teammates"
+choices = [
+  { id = "teammates", label = "Player 2 (teammates)", set = { "pad_order" = "1234" } },
+  { id = "head_to_head", label = "Player 3 (head-to-head)", set = { "pad_order" = "1324" } },
+]
+
+[[options.categories.rows]]
+id = "controllers"
+label = "Controllers"
+help = "The game looks for controllers when it starts: connect every player's gamepad before Play, or choose Always four."
+default = "auto"
+choices = [
+  { id = "auto", label = "Connected gamepads + keyboard", set = { "controllers" = "auto" } },
+  { id = "four", label = "Always four (plug in later)", set = { "controllers" = "4" } },
+]
+
+[[options.categories]]
+id = "game"
+label = "Game"
+
+[[options.categories.rows]]
+id = "skip_intro"
+label = "Skip intro"
+help = "Starts on the title screen: the one-controller notice, legal screen and logos at power-on are left out, and Start is pressed for player 1 until the title menu."
+default = "off"
+choices = [
+  { id = "off", label = "Off", set = { "skip_intro" = "0" } },
+  { id = "on", label = "On", set = { "skip_intro" = "1" } },
+]
+
+[[options.categories.rows]]
+id = "recomp_options"
+label = "RECOMP in GAME OPTIONS"
+help = "Shows these settings and the cheats in the game's own OPTIONS menu (title screen), with the game's menus and controls."
+default = "on"
+choices = [
+  { id = "on", label = "On", set = { "recomp_options" = "1" } },
+  { id = "off", label = "Off", set = { "recomp_options" = "0" } },
+]
+
+# The game's own cheats (cheats.cpp; the game sets its own flags for them) and one PC extra.
+[[options.categories]]
+id = "cheats"
+label = "Cheats"
+help = "The game's own cheat codes, switched on for you. They stay on until you turn them off, here, in the game's launcher or in GAME OPTIONS > RECOMP > CHEATS."
+
+[[options.categories.rows]]
+id = "cheat_unlimited_turbo"
+label = "Unlimited Turbo"
+help = "The turbo meter never drains. Applies at the next matchup screen."
+default = "off"
+choices = [{ id = "off", label = "Off", set = { "cheat.unlimited_turbo" = "0" } }, { id = "on", label = "On", set = { "cheat.unlimited_turbo" = "1" } }]
+
+[[options.categories.rows]]
+id = "cheat_hyper_speed"
+label = "Hyper Speed"
+help = "Players run faster."
+default = "off"
+choices = [{ id = "off", label = "Off", set = { "cheat.hyper_speed" = "0" } }, { id = "on", label = "On", set = { "cheat.hyper_speed" = "1" } }]
+
+[[options.categories.rows]]
+id = "cheat_max_power"
+label = "Maximum Power"
+help = "Stronger pushes and dunks."
+default = "off"
+choices = [{ id = "off", label = "Off", set = { "cheat.max_power" = "0" } }, { id = "on", label = "On", set = { "cheat.max_power" = "1" } }]
+
+[[options.categories.rows]]
+id = "cheat_max_steal"
+label = "Maximum Steal"
+help = "Steals succeed more often."
+default = "off"
+choices = [{ id = "off", label = "Off", set = { "cheat.max_steal" = "0" } }, { id = "on", label = "On", set = { "cheat.max_steal" = "1" } }]
+
+[[options.categories.rows]]
+id = "cheat_no_pushing"
+label = "No Pushing"
+help = "Pushing is disabled."
+default = "off"
+choices = [{ id = "off", label = "Off", set = { "cheat.no_pushing" = "0" } }, { id = "on", label = "On", set = { "cheat.no_pushing" = "1" } }]
+
+[[options.categories.rows]]
+id = "cheat_legal_goaltending"
+label = "Legal Goaltending"
+help = "Goaltending is allowed."
+default = "off"
+choices = [{ id = "off", label = "Off", set = { "cheat.legal_goaltending" = "0" } }, { id = "on", label = "On", set = { "cheat.legal_goaltending" = "1" } }]
+
+[[options.categories.rows]]
+id = "cheat_stealth_turbo"
+label = "Stealth Turbo"
+help = "Turbo use is not shown."
+default = "off"
+choices = [{ id = "off", label = "Off", set = { "cheat.stealth_turbo" = "0" } }, { id = "on", label = "On", set = { "cheat.stealth_turbo" = "1" } }]
+
+[[options.categories.rows]]
+id = "cheat_baby_mode"
+label = "Baby Mode"
+help = "Small players."
+default = "off"
+choices = [{ id = "off", label = "Off", set = { "cheat.baby_mode" = "0" } }, { id = "on", label = "On", set = { "cheat.baby_mode" = "1" } }]
+
+[[options.categories.rows]]
+id = "cheat_big_head"
+label = "Big Head Mode"
+help = "Player 1 has a big head. Not together with Huge Head Mode."
+default = "off"
+choices = [{ id = "off", label = "Off", set = { "cheat.big_head" = "0" } }, { id = "on", label = "On", set = { "cheat.big_head" = "1" } }]
+
+[[options.categories.rows]]
+id = "cheat_huge_head"
+label = "Huge Head Mode"
+help = "Player 1 has a huge head. Not together with Big Head Mode."
+default = "off"
+choices = [{ id = "off", label = "Off", set = { "cheat.huge_head" = "0" } }, { id = "on", label = "On", set = { "cheat.huge_head" = "1" } }]
+
+[[options.categories.rows]]
+id = "cheat_no_music"
+label = "No Music"
+help = "No music during the match."
+default = "off"
+choices = [{ id = "off", label = "Off", set = { "cheat.no_music" = "0" } }, { id = "on", label = "On", set = { "cheat.no_music" = "1" } }]
+
+[[options.categories.rows]]
+id = "cheat_aba_ball"
+label = "ABA Basketball"
+help = "A red, white and blue ball."
+default = "off"
+choices = [{ id = "off", label = "Off", set = { "cheat.aba_ball" = "0" } }, { id = "on", label = "On", set = { "cheat.aba_ball" = "1" } }]
+
+[[options.categories.rows]]
+id = "cheat_rooftop"
+label = "Rooftop Court"
+help = "Play on the rooftop court."
+default = "off"
+choices = [{ id = "off", label = "Off", set = { "cheat.rooftop" = "0" } }, { id = "on", label = "On", set = { "cheat.rooftop" = "1" } }]
+
+[[options.categories.rows]]
+id = "cheat_no_drift"
+label = "No Drift"
+help = "No drifting in the air."
+default = "off"
+choices = [{ id = "off", label = "Off", set = { "cheat.no_drift" = "0" } }, { id = "on", label = "On", set = { "cheat.no_drift" = "1" } }]
+
+[[options.categories.rows]]
+id = "cheat_no_tag_arrow"
+label = "No Tag Arrow"
+help = "Hides player 1's arrow."
+default = "off"
+choices = [{ id = "off", label = "Off", set = { "cheat.no_tag_arrow" = "0" } }, { id = "on", label = "On", set = { "cheat.no_tag_arrow" = "1" } }]
+
+[[options.categories.rows]]
+id = "cheat_no_cpu_assist"
+label = "No CPU Assistance"
+help = "Turns off the computer's catch-up help."
+default = "off"
+choices = [{ id = "off", label = "Off", set = { "cheat.no_cpu_assist" = "0" } }, { id = "on", label = "On", set = { "cheat.no_cpu_assist" = "1" } }]
+
+[[options.categories.rows]]
+id = "cheat_shot_percentage"
+label = "Show Shot Percentage"
+help = "Shows the chance of each shot."
+default = "off"
+choices = [{ id = "off", label = "Off", set = { "cheat.shot_percentage" = "0" } }, { id = "on", label = "On", set = { "cheat.shot_percentage" = "1" } }]
+
+[[options.categories.rows]]
+id = "cheat_always_on_fire"
+label = "Always On Fire (player 1)"
+help = "A PC extra: player 1 stays on fire all match, through the game's own fire streak."
+default = "off"
+choices = [{ id = "off", label = "Off", set = { "cheat.always_on_fire" = "0" } }, { id = "on", label = "On", set = { "cheat.always_on_fire" = "1" } }]
+
+[[links]]
+label = "Project page"
+url = "https://github.com/8bitninja64/HangtimeRecomp"

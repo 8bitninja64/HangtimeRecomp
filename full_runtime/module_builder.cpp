@@ -44,8 +44,42 @@ ModuleBuildPaths module_build_paths() {
 }
 
 void module_mark_ready(const ModuleBuildPaths& p) {
-    std::ofstream(p.ready, std::ios::trunc) << "runtime=" << HANGTIME_VERSION << "\napi=" << HANGTIME_GAME_API_VERSION
-                                            << "\nrom_sha256=" << HANGTIME_ROM_SHA256 << "\n";
+    std::ofstream f(p.ready, std::ios::trunc);
+    f << "runtime=" << HANGTIME_VERSION << "\napi=" << HANGTIME_GAME_API_VERSION << "\nrom_sha256=" << HANGTIME_ROM_SHA256 << "\n";
+    if (const std::string kit = module_kit_id(p); !kit.empty()) f << "kit=" << kit << "\n";
+}
+
+std::string module_kit_id(const ModuleBuildPaths& p) {
+    std::ifstream f(p.setup / "kit.id");
+    std::string id;
+    std::getline(f, id);
+    while (!id.empty() && (id.back() == '\r' || id.back() == ' ')) id.pop_back();
+    return id;
+}
+
+bool module_drop_if_other_kit(const ModuleBuildPaths& p) {
+    const std::string kit = module_kit_id(p);
+    if (kit.empty()) return false;
+    std::ifstream f(p.ready);
+    std::string line, built, runtime;
+    while (std::getline(f, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.rfind("kit=", 0) == 0) built = line.substr(4);
+        if (line.rfind("runtime=", 0) == 0) runtime = line.substr(8);
+    }
+    f.close();
+    // A module from a release before kit ids (0.1.3 and older) is kept only by the same runtime.
+    if (built.empty()) {
+        if (runtime.empty() || runtime == HANGTIME_VERSION) return false;
+        built = "runtime " + runtime;
+    }
+    if (built == kit) return false;
+    std::error_code ec;
+    fs::remove(p.ready, ec);
+    fs::remove(p.output, ec);
+    fprintf(stderr, "GAME MODULE built by another build kit (%s, now %s): removed, it is built again%s\n",
+            (built.size() == 64 ? built.substr(0, 12) : built).c_str(), kit.substr(0, 12).c_str(), ec ? (": " + ec.message()).c_str() : "");
+    return !fs::exists(p.output, ec);
 }
 
 #ifndef _WIN32

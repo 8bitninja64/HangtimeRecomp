@@ -13,7 +13,9 @@ dxil.dll, assets/Roboto-Medium.ttf, hangtime.lib for the player-side module buil
 THIRD_PARTY.md and README.txt into dist/<name>/ and zips it. Linux: the ELF from build_linux.sh
 (system SDL2/GTK3/Vulkan, not bundled) and Linux builds of the tools, as a .tar.gz.
 Both include the first-run module build kit (setup/, tools/: N64Recomp, RSPRecomp, Zig with only the
-package's own target's libc trees, copy_zig). It never copies the game module,
+package's own target's libc trees, copy_zig), and every package the launcher: the pinned Recomp Hub
+release (tools/fetch_recomp_hub.py, SHA-256 checked) as launcher(.exe) with LICENSE-launcher.txt,
+its THIRD_PARTY_NOTICES.txt and recomp-hub.toml. It never copies the game module,
 generated sources, the ROM, settings, logs or symbol maps, and then scans the result:
   - forbidden names (hangtime_game.*, *.z64/*.n64/*.v64, *.map, *.pdb, hangtime.ini, *.log, captures)
   - the ROM's code: 8,192 sampled 16-byte windows of the ROM's CPU text (both byte orders) must
@@ -28,8 +30,10 @@ from pathlib import Path
 P = Path(__file__).resolve().parent
 sys.path.insert(0, str(P))
 import hangtime_paths, third_party
+sys.path.insert(0, str(P / 'tools'))
+import fetch_recomp_hub
 ROOT = P.parent
-VER = '0.1.3'
+VER = '0.1.4'
 INTERNAL = False  # owner 2026-10-19: public pre-release, GPL-3.0-or-later (PUBLIC_RELEASE.md); a missing license text still makes a package INTERNAL
 LINUX = '--linux' in sys.argv
 PERSONAL = '--personal' in sys.argv
@@ -94,8 +98,9 @@ distribute it.
 
 Requirements: {requirements}
 
-Start: run {exe} and choose your NBA Hangtime (USA) ROM (.z64/.n64/.v64; SHA-256 checked), or put
-it beside the program as "NBA Hangtime (USA).z64". Settings are stored in hangtime.ini beside it (or
+Start: run launcher (launcher.exe on Windows; built on Recomp Hub, GPL-3.0-or-later,
+LICENSE-launcher.txt) and choose your NBA Hangtime (USA) ROM (.z64/.n64/.v64; SHA-256 checked); or
+run {exe} ROM to start the game directly. Settings are stored in hangtime.ini beside it (or
 in your user folder). License texts of the included components: LICENSES/ and THIRD_PARTY.md.
 """
 
@@ -112,15 +117,18 @@ Status: {status}
 
 Requirements: {requirements}
 
-Start: run {exe} and choose your ROM. The first time, the program prepares the game files
-from your ROM (about a minute; tools/ holds the recompiler and the Zig compiler it uses) and keeps
-them in your data folder. Settings are stored in hangtime.ini beside it (or in your user folder).
-Updates: the launcher shows UPDATE AVAILABLE when a newer release is published and installs it
-in place on request (your ROM, settings and saves are kept).
+Start: run {launcher} (NBA Hangtime Launcher, built on Recomp Hub) and follow its setup: choose your
+ROM, and it prepares the game files from it once (about a minute; tools/ holds the recompiler and the
+Zig compiler it uses). Then Play. {exe} also starts the launcher; "{exe} ROM" starts the game
+directly. Settings are stored in hangtime.ini beside the program (or in your user folder).
+Updates: the launcher checks for new releases and installs them in place on request (your ROM,
+settings and saves are kept).
 
 License: {product} is free software under the GNU General Public License, version 3 or (at your
 option) any later version (LICENSE.txt). Source code: https://github.com/{slug} (the release tag
 matching this version). License texts of the included components: LICENSES/ and THIRD_PARTY.md.
+The launcher is Recomp Hub (GPL-3.0-or-later, unmodified; LICENSE-launcher.txt, its notices in
+THIRD_PARTY_NOTICES.txt; source: https://github.com/8bitninja64/recomp-hub).
 """
 
 def main():
@@ -152,6 +160,14 @@ def main():
         for exe in ('N64Recomp' + EXE, 'RSPRecomp' + EXE): shutil.copy2(N64RECOMP_BIN / exe, d / 'tools' / exe)
         assert (ZIG_DIR / ('zig' + EXE)).exists(), f'Zig not found at {ZIG_DIR}'
         copy_zig(ZIG_DIR, d / 'tools/zig')
+        (d / 'setup/kit.id').write_text(kit_id(d) + '\n', encoding='ascii')   # module_builder.hpp module_kit_id
+    # Recomp Hub (GPL-3.0-or-later, unmodified, SHA-256 pinned) as the game's launcher: launcher(.exe) beside the
+    # program, with its license and its own notices (the name its About screen reads). hangtime with no
+    # arguments opens it; it reads recomp-hub.toml (FULL_GAME.md "Recomp Hub").
+    hub = fetch_recomp_hub.fetch('linux' if LINUX else 'windows')
+    shutil.copy2(hub / ('recomp-hub' + EXE), d / ('launcher' + EXE))
+    shutil.copy2(hub / 'LICENSE', d / 'LICENSE-launcher.txt')
+    shutil.copy2(hub / 'THIRD_PARTY_NOTICES.txt', d / 'THIRD_PARTY_NOTICES.txt')
     missing, rows = [], ['# Third-party components in this package', '', '| component | license | text |', '|---|---|---|']
     for comp, lic, path, note in package_components():
         if path and path.exists():
@@ -189,13 +205,21 @@ def main():
         (d / 'NOTICE.txt').write_text('PERSONAL BUILD - contains game code generated from its owner\'s own ROM.\n'
                                       'For the ROM owner\'s own devices only. Do not upload, share or distribute.\n', encoding='utf-8')
     else:
-        export = json.loads((P / 'public/export.json').read_text(encoding='utf-8'))
+        # This repository keeps the public overlay in public/ (export.json); the exported public repository has
+        # it at the top (LICENSE) and no export.json, so its names are the substituted ones (export_public.py).
+        if (P / 'public/export.json').exists():
+            export, license_file = json.loads((P / 'public/export.json').read_text(encoding='utf-8')), P / 'public/LICENSE'
+        else:
+            export, license_file = {'PROJECT_NAME': 'HangtimeRecomp', 'GITHUB_SLUG': '8bitninja64/HangtimeRecomp'}, P / 'LICENSE'
         (d / 'README.txt').write_text(README.format(ver=VER, status=status, requirements=requirements, product=export['PROJECT_NAME'],
-                                                    slug=export['GITHUB_SLUG'], exe='./hangtime' if LINUX else 'hangtime.exe'), encoding='utf-8')
-        shutil.copy2(P / 'public/LICENSE', d / 'LICENSE.txt')   # the project's license (GPL-3.0-or-later)
+                                                    slug=export['GITHUB_SLUG'], exe='./hangtime' if LINUX else 'hangtime.exe',
+                                                    launcher='./launcher' if LINUX else 'launcher.exe'), encoding='utf-8')
+        shutil.copy2(license_file, d / 'LICENSE.txt')   # the project's license (GPL-3.0-or-later)
     # RecompLauncher's manifest (recomplauncher.json, its SDK): at the top of every package, next to
     # the program, so the launcher sets the game up from the player's ROM and shows its settings.
     shutil.copy2(P / 'recomplauncher.json', d / 'recomplauncher.json')
+    # Recomp Hub's manifest (recomp-hub.toml, schema 1; FULL_GAME.md "Recomp Hub"), next to the program too.
+    shutil.copy2(P / 'recomp-hub.toml', d / 'recomp-hub.toml')
     if (INTERNAL or missing) and not PERSONAL:
         (d / 'NOTICE.txt').write_text('INTERNAL BUILD - DO NOT DISTRIBUTE.\nMissing license texts: ' + (', '.join(missing) or 'none') + '\n', encoding='utf-8')
     scan(d)
@@ -222,6 +246,13 @@ def main():
     sums_file = out / 'SHA256SUMS.txt'
     sums = {l[66:]: l for l in (sums_file.read_text(encoding='utf-8').splitlines() if sums_file.exists() else []) if len(l) > 66}
     sums[z.name] = hashlib.sha256(z.read_bytes()).hexdigest() + '  ' + z.name
+    # The same package under the fixed name Recomp Hub's updater asks for (recomp-hub.toml
+    # [updates.assets]); the versioned name stays for the built-in updater of earlier releases.
+    if not PERSONAL and not (INTERNAL or missing):
+        fixed = out / (name.rsplit('-', 1)[0] + ('.tar.gz' if LINUX else '.zip'))
+        shutil.copy2(z, fixed)
+        sums[fixed.name] = sums[z.name].split('  ')[0] + '  ' + fixed.name
+        print(f'package: {fixed.name} (the same file, for Recomp Hub)')
     sums_file.write_text(''.join(sums[k] + '\n' for k in sorted(sums)), encoding='utf-8')
     print(f'package: {z} ({z.stat().st_size // 1024} KiB), {sum(1 for f in d.rglob("*") if f.is_file())} files; '
           f'INTERNAL={INTERNAL or bool(missing)}; missing license texts: {missing or "none"}')
@@ -258,6 +289,17 @@ def copy_zig(src, dst):
     assert all((dst / f).is_file() for f in lic)
     print(f'zig: {sum(1 for f in dst.rglob("*") if f.is_file())} of {sum(1 for f in src.rglob("*") if f.is_file())} files '
           f'(libc trees for x86_64-{"linux" if LINUX else "windows"}-gnu), {len(lic)} license texts kept')
+
+def kit_id(d):
+    """SHA-256 over the first-start build kit (setup/ without kit.id, tools/): names, then contents (links: their target)."""
+    h = hashlib.sha256()
+    for f in sorted([f for t in ('setup', 'tools') for f in (d / t).rglob('*') if f.is_file() or f.is_symlink()], key=lambda f: f.relative_to(d).as_posix()):
+        rel = f.relative_to(d).as_posix()
+        if rel == 'setup/kit.id': continue
+        h.update(rel.encode() + b'\0')
+        h.update(os.readlink(f).encode() if f.is_symlink() else f.read_bytes())
+        h.update(b'\0')
+    return h.hexdigest()
 
 def glibc_needed(elf):
     """Newest GLIBC_x.y symbol version the ELF imports (it depends on the build machine's distro)."""
