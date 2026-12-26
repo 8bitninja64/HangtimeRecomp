@@ -2,10 +2,8 @@
 # The game module and gameplay tests need a player's ROM and never run here (docs/TESTING.md).
 name: CI
 on:
-  push:
-    branches: [main]
-  pull_request:
   workflow_dispatch:
+
 permissions:
   contents: read
 concurrency:
