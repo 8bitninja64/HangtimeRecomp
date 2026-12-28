@@ -39,6 +39,7 @@
 #include "recomp.h"
 #include "lightweightsemaphore.h"
 #include "launcher.hpp"
+#include "launcher_art.hpp"
 #include "launcher_link.hpp"
 #include "update_check.hpp"
 #include "branding.hpp"
@@ -602,12 +603,25 @@ static void install_crash_handler() {
 }
 #endif
 
+// The bundled launcher's pictures (launcher_art.hpp), part of --prepare. Not a prepare step of its own
+// in recomp-hub.toml: the manifest keeps working with releases that cannot make them. Never fatal.
+static void prepare_launcher_art(const std::vector<uint8_t>& rom) {
+    if (launcher_managed()) return;   // RecompLauncher does not show them
+    std::string error;
+    if (!launcher_art_write(rom, launcher_data_dir(), error)) {
+        fprintf(stderr, "LAUNCHER ART not made: %s; the launcher keeps its plain look\n", error.c_str());
+        return;
+    }
+    if (launcher_art_link_manifest(launcher_exe_dir() / "recomp-hub.toml")) fprintf(stderr, "LAUNCHER ART added to recomp-hub.toml\n");
+}
+
 // --prepare ROM: RecompLauncher's setup step (recomplauncher.json "prepare"), the first-run module
 // build without a window. Prints "progress <0..1> <step>" lines on stdout; a ROM that is not NBA
 // Hangtime (USA) is reported as "wrong-input game <why>" so the launcher asks for another copy; on
 // any other failure the reason is the last line. Exit 0: the game module is built (or already was:
 // the launcher runs this step again after every update, and a module the runtime accepts is kept,
-// the same rule as a normal start). Writes nothing outside the data folder (RECOMPLAUNCHER_DATA).
+// the same rule as a normal start). Writes nothing outside the data folder (RECOMPLAUNCHER_DATA),
+// but for the bundled launcher's manifest (launcher_art_link_manifest).
 static int prepare_game(const std::string& rom_arg) {
     auto say = [](const std::string& line) { printf("%s\n", line.c_str()); fflush(stdout); };
     auto flat = [](std::string t) { for (char& c : t) if (c == '\n' || c == '\r') c = ' '; return t; };
@@ -620,6 +634,7 @@ static int prepare_game(const std::string& rom_arg) {
             say("wrong-input game " + flat(error) + ". This needs NBA Hangtime for the N64, USA release (.z64, .n64 or .v64).");
             return 2;
         }
+        prepare_launcher_art(rom);
     }
     const ModuleBuildPaths paths = module_build_paths();
     std::string error;

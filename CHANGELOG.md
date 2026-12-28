@@ -3,6 +3,19 @@
 All notable changes are listed here. Versions follow `MAJOR.MINOR.PATCH`; 0.x releases are
 work in progress.
 
+## [0.1.5] - 2026-12-29
+
+### Added
+- The launcher shows the game's own art: the title screen's logo and the championship trophy as its
+  background. The pictures are made on your PC from your ROM during setup and are never part of a
+  download. After updating from 0.1.4, press Set Up once; the art appears the next time the launcher
+  opens.
+
+### Changed
+- The bundled launcher is now built on Recomp Hub 0.3.0: from now on, updates it installs also bring
+  newer launchers. If you update from 0.1.4 inside the launcher you keep its older launcher program;
+  download the package once to get the new one.
+
 ## [0.1.4] - 2026-12-27
 
 ### Added

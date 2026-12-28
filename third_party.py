@@ -80,7 +80,7 @@ COMPONENTS = [
      'Community controller mappings, loaded at startup (main.cpp); source and commit in third_party/SDL_GameControllerDB/SOURCE.txt.'),
     ('Roboto Medium font', '2.001152', 'Apache-2.0', 'Copyright 2011 Google Inc.', 'package (assets/)',
      ('rt64', f'{C}/plume/contrib/Vulkan-Headers/LICENSES/Apache-2.0.txt'), 'Apache-2.0 text (same license); "Roboto" is a trademark of Google.'),
-    ('Recomp Hub (the launcher)', '0.2.0', 'GPL-3.0-or-later', 'Recomp Hub contributors', 'package (launcher[.exe])',
+    ('Recomp Hub (the launcher)', '0.3.0', 'GPL-3.0-or-later', 'Recomp Hub contributors', 'package (launcher[.exe])',
      ('recomphub', 'LICENSE'), 'Unmodified release binary (github.com/8bitninja64/recomp-hub, SHA-256 pinned in tools/fetch_recomp_hub.py); its own notices ship as THIRD_PARTY_NOTICES.txt, its license also as LICENSE-launcher.txt.'),
     ('N64Recomp, RSPRecomp', 'ffb39cd', 'MIT', 'Copyright (c) 2024 Wiseguy', 'package (tools/), source (setup/sdk recomp.h)', ('n64recomp', 'LICENSE'), ''),
     ('fmt', '12.1.0', 'MIT', 'Copyright (c) 2012-present Victor Zverovich and {fmt} contributors', 'package (in tools/)', ('n64recomp', 'lib/fmt/LICENSE'), ''),

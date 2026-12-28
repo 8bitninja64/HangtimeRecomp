@@ -227,7 +227,7 @@ bool kit_changed(const fs::path& root, const fs::path& exe_dir) {
 bool keep_installed(const fs::path& rel) {   // the player's files: never replaced by a package
     const std::string first = launcher_utf8(*rel.begin());
     return first == "hangtime.ini" || first == "saves" || first == "hangtime.log" || first == "game_build" || first == ".update"
-        || first == "gamecontrollerdb_user.txt";
+        || first == "gamecontrollerdb_user.txt" || first == "launcher_art";
 }
 }  // namespace
 

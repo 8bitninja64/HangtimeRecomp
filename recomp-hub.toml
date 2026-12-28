@@ -4,7 +4,8 @@
 # (docs: its MANIFEST.md, schema 1). It describes only what the game already does, so hangtime
 # still starts on its own:
 #   - hangtime --prepare <ROM>         checks the ROM and builds the game module from it once
-#                                      ("progress <0..1> <text>", "wrong-input game <why>"; main.cpp)
+#                                      ("progress <0..1> <text>", "wrong-input game <why>"; main.cpp),
+#                                      and makes the launcher's pictures from it (launcher_art.cpp)
 #   - hangtime_game.ready              written last by a finished build (module_builder.cpp)
 #   - hangtime <ROM>                   plays. Started by Recomp Hub (RECOMP_HUB_RETURN set) it skips
 #                                      its own launcher and its own updater (launcher.cpp
@@ -18,8 +19,8 @@
 # is writable (launcher.cpp launcher_data_dir), as it is in an unpacked package or a folder Recomp
 # Hub installed. {data} is not used: everything is named from {game_dir}. RECOMPLAUNCHER_DATA is
 # not set, so playing through Recomp Hub and starting hangtime directly share everything.
-# Keep this file working with older releases where possible: an update installed by Recomp Hub
-# does not replace it.
+# Keep this file working with older releases where possible: Recomp Hub 0.2.0 (bundled with 0.1.4)
+# keeps the old file when it updates the game; since 0.3.0 an update replaces both.
 
 schema = 1
 
@@ -76,6 +77,12 @@ args = ["--prepare", "{input:game}"]
 done = ["{game_dir}/hangtime_game.ready"]
 stamp = ["{input:game}"]
 
+# Made from the player's ROM by the setup step (launcher_art.cpp), never shipped. Without them the
+# launcher keeps its plain look.
+[artwork.prepared]
+background = "{game_dir}/launcher_art/background.png"
+logo = "{game_dir}/launcher_art/logo.png"
+
 # As the game's own menus: square boxes, capitals, a yellow plate behind the chosen entry, purple
 # and blue backgrounds.
 [theme]
@@ -100,7 +107,7 @@ repository = "8bitninja64/HangtimeRecomp"
 channels = ["stable"]
 # Made by the game or the player, never part of a release (update_check.cpp keep_installed, and the
 # module the first setup built).
-preserve = ["hangtime.ini", "saves", "hangtime.log", "hangtime.prev.log", "game_build", "hangtime_data", "hangtime_game.dll", "hangtime_game.so", "hangtime_game.ready", "gamecontrollerdb_user.txt", ".update"]
+preserve = ["hangtime.ini", "saves", "hangtime.log", "hangtime.prev.log", "game_build", "hangtime_data", "hangtime_game.dll", "hangtime_game.so", "hangtime_game.ready", "gamecontrollerdb_user.txt", "launcher_art", ".update"]
 version_args = ["--version"]
 
 [updates.assets]

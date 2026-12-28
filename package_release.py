@@ -33,7 +33,7 @@ import hangtime_paths, third_party
 sys.path.insert(0, str(P / 'tools'))
 import fetch_recomp_hub
 ROOT = P.parent
-VER = '0.1.4'
+VER = '0.1.5'
 INTERNAL = False  # owner 2026-10-19: public pre-release, GPL-3.0-or-later (PUBLIC_RELEASE.md); a missing license text still makes a package INTERNAL
 LINUX = '--linux' in sys.argv
 PERSONAL = '--personal' in sys.argv
@@ -85,7 +85,7 @@ def package_components():
         out.append((f'{name} {ver}'.strip(), spdx, path, note))
     return out
 FILES = ['hangtime', 'assets/Roboto-Medium.ttf', 'gamecontrollerdb.txt'] if LINUX else         ['hangtime.exe', 'SDL2.dll', 'dxcompiler.dll', 'dxil.dll', 'hangtime.lib', 'assets/Roboto-Medium.ttf', 'gamecontrollerdb.txt']
-FORBIDDEN = ('full.toml', 'full.symbols.toml', 'full_inventory', 'hangtime_game', '.z64', '.n64', '.v64', '.map', '.pdb', 'hangtime.ini', '.log', 'captures', 'full_generated', 'audio_rsp_generated', 'game_build')
+FORBIDDEN = ('full.toml', 'full.symbols.toml', 'full_inventory', 'hangtime_game', '.z64', '.n64', '.v64', '.map', '.pdb', 'hangtime.ini', '.log', 'captures', 'full_generated', 'audio_rsp_generated', 'game_build', 'launcher_art')
 
 README_PERSONAL = """HangtimeRecomp {ver} - unofficial PC port of NBA Hangtime (Nintendo 64)
 
