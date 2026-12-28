@@ -140,7 +140,7 @@ def run_ui():
     e = env(base); e['HANGTIME_LAUNCHER_SCRIPT'] = 'down,down,right,ok,ok'   # update tile, then Install and restart
     log = WORK / 'ui_first.err.txt'
     with open(log, 'w') as f:
-        first = subprocess.Popen([str(root / 'hangtime.exe')], env=e, stderr=f)
+        first = subprocess.Popen([str(root / 'hangtime.exe'), '--launcher'], env=e, stderr=f)   # its own launcher, not the bundled one (0.1.4+)
     deadline = time.time() + 600
     restarted = set()
     while time.time() < deadline:
