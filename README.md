@@ -1,5 +1,7 @@
 # HangtimeRecomp
 
+[**Join 8bitninja64 on Discord**](https://discord.gg/sQuA4pDQE3)
+
 A native PC port of NBA Hangtime (N64, USA) for Windows, Linux and Steam Deck, made by static
 recompilation. No emulator: the game's code is translated from your ROM and compiled on your PC.
 
